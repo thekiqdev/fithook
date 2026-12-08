@@ -1,7 +1,47 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import https from 'node:https';
 
 const total = 'https://gym-service-api.totalpass.com';
 const digest = value => createHash('sha256').update(value).digest('hex');
+
+function httpsRequest(url, options={}) {
+  return new Promise((resolve,rejectPromise) => {
+    const target=new URL(url);
+    const method=options.method || 'GET';
+    const headers={...(options.headers||{})};
+    const body=options.body;
+    if (body!=null && headers['Content-Length']==null && headers['content-length']==null) {
+      headers['Content-Length']=Buffer.byteLength(body);
+    }
+    const req=https.request({
+      protocol:'https:',
+      hostname:target.hostname,
+      port:target.port || 443,
+      path:target.pathname+target.search,
+      method,
+      headers,
+      timeout:8000,
+      family:4,
+      servername:target.hostname
+    }, res => {
+      const chunks=[];
+      res.on('data', chunk => chunks.push(chunk));
+      res.on('end', () => resolve(new Response(Buffer.concat(chunks),{status:res.statusCode||0,headers:res.headers})));
+    });
+    const abort=err => {
+      req.destroy();
+      rejectPromise(err);
+    };
+    req.on('timeout', () => abort(Object.assign(new Error('Timeout'),{name:'TimeoutError'})));
+    req.on('error', abort);
+    if (options.signal) {
+      if (options.signal.aborted) return abort(Object.assign(new Error('Aborted'),{name:'AbortError'}));
+      options.signal.addEventListener('abort', () => abort(Object.assign(new Error('Aborted'),{name:'AbortError'})),{once:true});
+    }
+    if (body!=null) req.write(body);
+    req.end();
+  });
+}
 
 export function createOperatorTables(db) {
   db.exec(`
@@ -16,7 +56,7 @@ export function createOperatorTables(db) {
   `);
 }
 
-export function setupIntegrations({db,one,run,reject,transaction}, env=process.env, request=fetch) {
+export function setupIntegrations({db,one,run,reject,transaction}, env=process.env, request=httpsRequest) {
   db.exec("UPDATE operator_events SET outcome='review',endpoint=NULL WHERE outcome='sending'");
   const wellUnits=JSON.parse(env.PISTA_WELLHUB_UNITS || '{}');
   const sandbox=env.PISTA_WELLHUB_ENV !== 'production';
@@ -61,6 +101,7 @@ export function setupIntegrations({db,one,run,reject,transaction}, env=process.e
       if (provider==='TotalPass') {
         if (typeof key!=='string' || !key.trim() || key.length>256) reject(400,'Informe a chave da unidade.');
         key=key.trim();
+        console.info('TotalPass connect: autenticando unidade',unit);
         const auth=await remote(total+'/partner/auth',{partner_api_key:partnerKey,place_api_key:key});
         const data=await readJson(auth);
         if (auth.status===401) reject(502,'Chave da unidade ou chave do parceiro inválida. Confira no portal TotalPass.');
@@ -76,16 +117,19 @@ export function setupIntegrations({db,one,run,reject,transaction}, env=process.e
       run('INSERT OR IGNORE INTO operator_bindings(unit,provider,identity) VALUES(?,?,?)',unit,provider,identity);
       if (provider==='TotalPass') {
         const url=origin+tpPath(unit), headers={Authorization:'Bearer '+token};
+        console.info('TotalPass connect: consultando webhooks',unit);
         const listing=await remote(total+'/partner/webhook/get',null,headers);
         const payload=listing.status===200 ? await readJson(listing) : null;
         const list=Array.isArray(payload?.webhooks) ? payload.webhooks : null;
         if (!list) reject(502,'A consulta de webhooks falhou. Tente conectar novamente.');
         if (!list.some(h=>h.webhook_type==='CHECKIN' && h.webhook_url===url)) {
+          console.info('TotalPass connect: cadastrando webhook',unit);
           const created=await remote(total+'/partner/webhook/create',{webhook_url:url,webhook_type:'CHECKIN'},headers);
           if (created.status!==201) reject(502,'A TotalPass não confirmou o cadastro do webhook. Confira se PISTA_WEBHOOK_ORIGIN é a URL HTTPS pública.');
         }
       }
       run('UPDATE operator_bindings SET ready=1 WHERE unit=? AND provider=?',unit,provider);
+      console.info('TotalPass connect: unidade pronta',unit);
     } catch(err) {
       if (err.status) throw err;
       console.error('Falha ao conectar operadora',provider,unit,err);
@@ -95,9 +139,10 @@ export function setupIntegrations({db,one,run,reject,transaction}, env=process.e
   }
   async function remote(url,body,headers={}) {
     try {
-      return await request(url,{method:body===null?'GET':'POST',redirect:'error',signal:AbortSignal.timeout(12000),
+      return await request(url,{method:body===null?'GET':'POST',redirect:'error',signal:AbortSignal.timeout(8000),
         headers:{'Content-Type':'application/json',...headers},body:body===null?undefined:JSON.stringify(body)});
     } catch(err) {
+      if (err.status) throw err;
       console.error('Falha na chamada remota',url,err.name,err.message);
       if (err.name==='TimeoutError' || err.name==='AbortError') reject(502,'A TotalPass demorou para responder. Tente novamente.');
       reject(502,'Não foi possível alcançar a API da TotalPass a partir do servidor.');
@@ -126,7 +171,12 @@ export function setupIntegrations({db,one,run,reject,transaction}, env=process.e
       const match=/^\/hooks\/totalpass\/(\d+)\/([0-9a-f]{64})$/.exec(path);
       if (!match || !webhookSecret || !timingSafeEqual(Buffer.from(path),Buffer.from(tpPath(match[1])))) reject(403,'Endereço inválido.');
       unit=Number(match[1]);
-      if (data?.type!=='CHECK_IN_CREATED' || typeof data.user?.code!=='string' || !/^[\w-]{1,80}$/.test(data.user.code)) invalid();
+      // TotalPass may probe the webhook URL while it is being registered.
+      if (data?.type!=='CHECK_IN_CREATED') {
+        if (binding(unit,'TotalPass')) return;
+        invalid();
+      }
+      if (typeof data.user?.code!=='string' || !/^[\w-]{1,80}$/.test(data.user.code)) invalid();
       member=data.user.code.toUpperCase();
       endpoint=data.endpoint;
       if (typeof endpoint!=='string' || endpoint.length>2048 ||

@@ -163,6 +163,9 @@ async function handle(req,res) {
       operators.receive(url.pathname,await readRaw(req),req.headers['x-gympass-signature']);
       return json(200,{received:true});
     }
+    if (req.method==='GET' && /^\/hooks\/totalpass\/\d+\/[0-9a-f]{64}$/.test(url.pathname)) {
+      return json(200,{ok:true});
+    }
     if (!publicOrigin && !['localhost','127.0.0.1'].includes(new URL(base).hostname)) reject(403,'Acesso local.');
     if (req.method === 'GET' && Object.hasOwn(files,url.pathname)) {
       const [file,type] = files[url.pathname], data = await readFile(new URL('./public/'+file,import.meta.url));
