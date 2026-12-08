@@ -105,7 +105,7 @@ function changeStudent(unit,body,action) {
 }
 function state(unit, units, account, role) {
   const connections = query('SELECT provider,enabled FROM connections WHERE unit=? ORDER BY provider',unit.id)
-    .map(c=>({...c,...(role==='demo'?{ready:false,configured:false,sandbox:false}:operators.info(unit.id,c.provider))}));
+    .map(c=>({...c,...(role==='demo'?{ready:false,configured:false,sandbox:false}:operators.info(unit.id,c.provider,role==='admin'))}));
   const visits = query(`SELECT v.*,e.outcome,e.expires,e.environment,s.id AS student_id,s.status AS student_status,s.name,r.at AS reversed_at,r.reason AS reversal_reason FROM visits v
     LEFT JOIN operator_events e ON e.visit=v.id
     LEFT JOIN visit_reversals r ON r.visit=v.id

@@ -220,7 +220,7 @@ function students() {
 function connections() {
   return `<div class="heading"><div><h1>Integrações</h1><p class="sub">Receba os check-ins e valide as chegadas à quadra.</p></div></div>
     <div class="cards">${state.connections.map(c=>`<article class="card integration-card">${providerTag(c.provider)}
-    <h2>${c.ready?(c.sandbox?'Conectada em homologação':'Conexão configurada'):c.configured?'Pronta para configurar':'Aguardando credenciamento'}</h2>
+    <h2>${c.ready?(c.sandbox?'Conectada em homologação':'Conexão configurada'):c.configured?'Pronta para configurar':c.provider==='TotalPass' && state.role==='admin'?'Configuração do servidor pendente':'Aguardando credenciamento'}</h2>
     <p class="sub">${c.provider==='TotalPass'?'Conecte a unidade com a chave gerada no portal TotalPass.':'Vincule a academia pelo Gym ID liberado pelo Wellhub.'}</p>
     ${btn('setup:'+c.provider,c.ready?'Detalhes da conexão':'Ver ativação','primary')}
     ${!c.ready?`<div class="plan-foot"><small>Simulação ${c.enabled?'ativa':'pausada'}</small>${canAdmin()?btn('connection:'+c.provider,c.enabled?'Pausar simulação':'Ativar simulação','small'):''}</div>`:''}</article>`).join('')}</div>`;
@@ -232,7 +232,21 @@ function setupDialog(provider) {
   const guide=tp?'https://ajuda.totalpass.com.br/hc/pt-br/articles/48920022036635':'https://wellhub.com/pt-br/partners/integrate-with-wellhub/';
   let content=`<ol class="setup-steps">${steps.map(s=>`<li>${s}</li>`).join('')}</ol><a class="setup-guide" href="${guide}" target="_blank" rel="noopener noreferrer">Guia oficial da ${provider==='Wellhub'?'integração Wellhub':'TotalPass'} ↗</a>`;
   if (c.ready) content+=`<p class="alert">${c.sandbox?'Ambiente de homologação. ':''}Acompanhe as entradas em Hoje e registre a presença do aluno na quadra.</p>`;
-  else if (state.role==='admin' && c.configured) content+=form(tp?'<label>Chave da unidade TotalPass<input type="password" name="placeKey" autocomplete="off" maxlength="256" required></label>':`<p>Ambiente de ${c.sandbox?'homologação':'produção'}.</p>`,'Conectar unidade');
+  else if (state.role==='admin' && tp) {
+    const keyField=`<label>Chave da unidade TotalPass (place_api_key)<input type="password" name="placeKey" autocomplete="off" maxlength="256" required ${c.configured?'':'disabled'}></label>`;
+    if (c.configured) content+=form(keyField,'Conectar unidade');
+    else {
+      const help={
+        PISTA_WEBHOOK_ORIGIN:'informe o domínio HTTPS público sem barra final',
+        PISTA_TOTALPASS_PARTNER_KEY:'informe a chave de integrador do fithook',
+        PISTA_WEBHOOK_SECRET:'informe um segredo estável com pelo menos 32 caracteres'
+      };
+      const settings=(c.pendingSettings||[]).filter(name=>Object.hasOwn(help,name));
+      content+=`<div class="activation-pending">${keyField}<p>Para liberar o campo, ajuste a configuração do backend e reinicie o serviço. No Easypanel, faça um novo deploy e atualize esta página.</p>
+        ${settings.length?`<ul>${settings.map(name=>`<li><code>${esc(name)}</code> — ${help[name]}</li>`).join('')}</ul>`:''}</div>`;
+    }
+  }
+  else if (state.role==='admin' && c.configured) content+=form(`<p>Ambiente de ${c.sandbox?'homologação':'produção'}.</p>`,'Conectar unidade');
   else content+=`<p class="alert">${state.role==='demo'?'Na demonstração, use um identificador fictício para testar a chegada de um aluno.':state.role==='admin'?'Aguardando credenciais e configuração técnica para esta unidade.':'O administrador da unidade acompanha a ativação.'}</p>`;
   if (state.role==='demo' && c.enabled) content+=btn('trial:'+provider,'Simular chegada','primary');
   modal('Ativação · '+provider,content);

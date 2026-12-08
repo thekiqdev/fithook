@@ -11,7 +11,7 @@ test('primeira visita, presença, repetição, convites e isolamento entre unida
   const dir = await mkdtemp(join(tmpdir(), 'pista-test-'));
   const child = spawn(process.execPath, ['server.mjs'], {
     cwd: new URL('../', import.meta.url), env: {...process.env, PISTA_DATA_DIR:dir, PORT:'0',
-      PISTA_WEBHOOK_ORIGIN:'https://example.test',PISTA_WELLHUB_ENV:'sandbox',PISTA_WELLHUB_UNITS:'{"4":123}',
+      PISTA_WEBHOOK_ORIGIN:'https://example.test',PISTA_TOTALPASS_PARTNER_KEY:'',PISTA_WEBHOOK_SECRET:'curto',PISTA_WELLHUB_ENV:'sandbox',PISTA_WELLHUB_UNITS:'{"4":123}',
       PISTA_WELLHUB_TOKEN:'test',PISTA_WELLHUB_SIGNING_KEY:'test-signature'}, stdio:['ignore','pipe','inherit']
   });
   const exit = once(child,'exit');
@@ -99,6 +99,14 @@ test('primeira visita, presença, repetição, convites e isolamento entre unida
   const teamInvite=await write('team-invite',{role:'desk'});
   const staff=await request('auth/signup',{name:'Recepção',email:'balcao@example.test',password:user.password,code:teamInvite.data.code});
   assert.equal(staff.status,200);
+  await t.test('somente o administrador vê os nomes das configurações TotalPass pendentes',async()=>{
+    const connection=async cookie=>(await request('state',null,cookie)).data.connections.find(c=>c.provider==='TotalPass');
+    const admin=await connection(owner.cookie);
+    assert.equal(admin.configured,false);
+    assert.deepEqual(admin.pendingSettings,['PISTA_TOTALPASS_PARTNER_KEY','PISTA_WEBHOOK_SECRET']);
+    assert.equal((await connection(staff.cookie)).pendingSettings,undefined);
+    assert.equal((await write('connect-operator',{provider:'TotalPass',placeKey:'teste'})).status,409);
+  });
   assert.equal((await request('plans',monthly,staff.cookie)).status,403);
   await t.test('ativação administrativa e recebimento Wellhub pelo servidor',async()=>{
     assert.equal((await request('connect-operator',{provider:'Wellhub'})).status,403);

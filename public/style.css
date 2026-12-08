@@ -36,6 +36,9 @@ dialog{border:1px solid var(--line);border-radius:18px;padding:25px;color:var(--
 .setup-steps li{padding-left:.3rem;margin-bottom:.65rem}
 .setup-steps li::marker{font-weight:700;color:var(--sub)}
 .setup-guide{color:inherit;text-underline-offset:3px}
+.activation-pending{display:grid;gap:12px;margin-top:16px}
+.activation-pending input:disabled{background:#f2f3ef;cursor:not-allowed}
+.activation-pending ul{margin:0;padding-left:1.3rem;overflow-wrap:anywhere}
 .integration-card h2{margin-bottom:.4rem}
 .integration-card .sub{margin-bottom:1.2rem}
 .visit-origin{display:block;margin-top:.2rem;color:var(--sub);font-size:.72rem}

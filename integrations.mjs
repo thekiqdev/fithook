@@ -26,13 +26,19 @@ export function setupIntegrations({db,one,run,reject,transaction}, env=process.e
   }
   const tpPath=unit=>'/hooks/totalpass/'+unit+'/'+createHmac('sha256',env.PISTA_WEBHOOK_SECRET).update(String(unit)).digest('hex');
   const binding=(unit,provider)=>one('SELECT * FROM operator_bindings WHERE unit=? AND provider=?',unit,provider);
-  function info(unit,provider) {
+  const totalPassPending=[];
+  if (!origin) totalPassPending.push('PISTA_WEBHOOK_ORIGIN');
+  if (!env.PISTA_TOTALPASS_PARTNER_KEY?.trim()) totalPassPending.push('PISTA_TOTALPASS_PARTNER_KEY');
+  if (!(env.PISTA_WEBHOOK_SECRET?.trim().length>=32)) totalPassPending.push('PISTA_WEBHOOK_SECRET');
+  function info(unit,provider,admin=false) {
     const row=binding(unit,provider);
     const configured=provider==='TotalPass'
-      ? !!(origin && env.PISTA_TOTALPASS_PARTNER_KEY && env.PISTA_WEBHOOK_SECRET?.length>=32)
+      ? totalPassPending.length===0
       : !!(origin && env.PISTA_WELLHUB_TOKEN && env.PISTA_WELLHUB_SIGNING_KEY && /^\d+$/.test(String(wellUnits[unit]??'')));
     const ready=!!row?.ready && configured && (provider==='TotalPass' || row.identity===wellIdentity(unit));
-    return {configured,ready,sandbox:provider==='Wellhub' && sandbox};
+    const status={configured,ready,sandbox:provider==='Wellhub' && sandbox};
+    if (admin && provider==='TotalPass') status.pendingSettings=totalPassPending;
+    return status;
   }
   const wellIdentity=unit=>(sandbox?'sandbox:':'production:')+wellUnits[unit];
   const inProgress=new Set();
