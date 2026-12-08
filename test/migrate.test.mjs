@@ -5,6 +5,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDatabase, migrateDatabase } from '../database.mjs';
 
+test('acrescenta a agenda em uma base versão 1 e preserva os vínculos existentes', t=>{
+  const dir=mkdtempSync(join(tmpdir(),'fithook-agenda-migrate-'));
+  const store=openDatabase(dir),{db,one}=store;
+  t.after(()=>{db.close();rmSync(dir,{recursive:true,force:true});});
+  db.exec("CREATE TABLE private_units(unit INTEGER PRIMARY KEY); INSERT INTO private_units VALUES(17); PRAGMA user_version=1;");
+  migrateDatabase(store);
+  db.exec("INSERT INTO booking_sources VALUES(17,'Wellhub','sandbox:123',1)");
+  migrateDatabase(store);
+  assert.equal(one("SELECT unit FROM booking_sources WHERE identity='sandbox:123'").unit,17);
+  assert.equal(one('SELECT COUNT(*) AS n FROM booking_details_queue').n,0);
+});
+
 test('migra uma base anterior e permite repetir sem duplicar planos ou alunos', t => {
   const dir=mkdtempSync(join(tmpdir(),'fithook-migrate-'));
   const store=openDatabase(dir);
@@ -21,7 +33,7 @@ test('migra uma base anterior e permite repetir sem duplicar planos ou alunos', 
   migrateDatabase(store,{demo:false});
   db.exec("UPDATE students SET whatsapp='5511999990000' WHERE id=1");
   migrateDatabase(store,{demo:false});
-  assert.equal(one('PRAGMA user_version').user_version,1);
+  assert.equal(one('PRAGMA user_version').user_version,2);
   assert.equal(one('SELECT COUNT(*) AS n FROM units').n,1);
   assert.equal(one('SELECT whatsapp FROM students WHERE id=1').whatsapp,'5511999990000');
   assert.equal(one('SELECT COUNT(*) AS n FROM sales').n,1);

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { migratePlans } from './plans.mjs';
 import { createOperatorTables } from './integrations.mjs';
+import { createBookingTables } from './bookings.mjs';
 
 export const providers = ['TotalPass', 'Wellhub'];
 
@@ -112,10 +113,14 @@ export function migrateDatabase(store, {demo=!process.env.PISTA_PUBLIC_ORIGIN &&
   db.exec('BEGIN IMMEDIATE');
   try {
     const version = store.one('PRAGMA user_version').user_version;
-    if (version > 1) throw new Error('O banco exige uma versão mais recente do fithook.');
+    if (version > 2) throw new Error('O banco exige uma versão mais recente do fithook.');
     if (version === 0) {
       baseline(store, demo);
       db.exec('PRAGMA user_version=1');
+    }
+    if (version < 2) {
+      createBookingTables(db);
+      db.exec('PRAGMA user_version=2');
     }
     db.exec('COMMIT');
   } catch (err) {

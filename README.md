@@ -10,13 +10,25 @@ Use Node.js 22.13 ou superior. Na pasta do projeto, execute `npm start` e abra [
 
 Para o MVP, um serviço **App** com `dockerfile.back` serve a interface, a API e os webhooks no mesmo domínio. O banco é SQLite e usa uma única réplica do backend. [Configuração de serviços App](https://easypanel.io/docs/services/app)
 
-1. Selecione a origem GitHub `thekiqdev/fithook`, branch `main`, contexto na raiz do repositório e builder Dockerfile. Informe o caminho `dockerfile.back`.
+1. Selecione a origem GitHub `thekiqdev/fithook`, branch `v1` para a versão com Agenda, contexto na raiz do repositório e builder Dockerfile. Informe o caminho `dockerfile.back`.
 2. Em Storage, monte um volume persistente em `/data`. Se usar um diretório do servidor, conceda escrita ao usuário da imagem (UID 1000). Configure uma réplica e desative a sobreposição de versões durante o deploy.
 3. Em Domains, defina o domínio principal com HTTPS e destino interno **HTTP, porta 4173**. Em Environment, configure `PISTA_PUBLIC_ORIGIN=https://$(PRIMARY_DOMAIN)`. O proxy do Easypanel termina o TLS. A imagem exige a origem HTTPS e inicia com login obrigatório.
 4. Clique em **Deploy**. O backend aplica as migrações pendentes antes de aceitar conexões. A shell do serviço também oferece o comando `npm run migrate`. Se o banco já existir, faça um backup antes do primeiro deploy. A migração atualiza o esquema do arquivo `/data/pista.sqlite` e preserva os registros. Para levar uma base de outra máquina, transfira um backup verificado separadamente para o volume antes de iniciar o serviço.
 5. Abra o domínio, crie a conta da unidade e confira o acesso após reiniciar o serviço. Um volume novo em produção inicia vazio. Para receber check-ins oficiais, configure também `PISTA_WEBHOOK_ORIGIN` com a mesma origem e as credenciais da operadora descritas abaixo.
 
 **Frontend separado (opcional).** Crie um segundo App com o mesmo repositório e `dockerfile.front`. Aponte o domínio público para a porta HTTP **8080** desse serviço. No front configure `FITHOOK_BACKEND=<host-interno-do-backend>:4173` usando o nome interno fornecido pelo painel. No back informe em `PISTA_PUBLIC_ORIGIN` a URL HTTPS **do frontend** por extenso. O Nginx encaminha `/api/` e `/hooks/` pela rede do projeto e preserva o domínio usado pelos cookies e convites. O volume e as credenciais ficam no backend. Publique o backend primeiro.
+
+## Agenda de reservas
+
+Em **Agenda**, a equipe consulta as reservas da unidade em períodos de sete dias, no horário de São Paulo. A situação exibida é a última recebida da operadora. Cancelamentos atualizam a mesma reserva. A presença e o ranking continuam dependendo da chegada do aluno.
+
+**TotalPass.** Com aulas disponíveis no app e acesso à API Booking, abra **Agenda → TotalPass → Conectar** como administrador e informe a `place_api_key`. O backend usa `PISTA_TOTALPASS_PARTNER_KEY`, `PISTA_WEBHOOK_ORIGIN` e `PISTA_WEBHOOK_SECRET`. Ele cadastra um webhook próprio para reservas e importa as do dia e dos seis dias seguintes. Se encontrar outro endereço de Booking, a conexão é interrompida para preservar o serviço atual. Unidades que exigem confirmação da vaga precisam manter o responsável por essa aprovação. [API de Booking](https://ajuda.totalpass.com.br/hc/pt-br/articles/48923933171483) · [Consulta de reservas](https://dev.totalpass.com/reference/get_partner-slot)
+
+**Wellhub.** Habilite o produto Booking com o Wellhub e configure o Gym ID em `PISTA_WELLHUB_UNITS`. Use `FITHOOK_WELLHUB_BOOKING_TOKEN` e `FITHOOK_WELLHUB_BOOKING_SIGNING_KEY` quando as credenciais de Booking forem específicas. Se forem compartilhadas, o backend usa `PISTA_WELLHUB_TOKEN` e `PISTA_WELLHUB_SIGNING_KEY`. O ambiente segue `PISTA_WELLHUB_ENV` e inicia em sandbox. Em **Agenda → Wellhub → Conectar**, habilite o recebimento e copie o endereço exibido. Cadastre com a operadora o envio de solicitações, cancelamentos e cancelamentos tardios. Quando o cadastro pedir rotas por evento, acrescente `/booking/requested`, `/booking/cancelation` e `/booking/lateCancelation` ao endereço exibido. A agenda passa a registrar os eventos entregues após a ativação. Enquanto busca os dados da aula, mostra **Horário a confirmar**. [Eventos de Booking](https://developers.wellhub.com/product/booking-api/1.0/webhooks)
+
+O Wellhub exige uma decisão do integrador responsável em até 15 minutos. Este fluxo do fithook acompanha as solicitações. Combine o encaminhamento dos eventos com o integrador que já confirma as vagas antes de alterar o destino de produção. Se o fithook for o único integrador da unidade, conclua o fluxo de aprovação antes de ativar reservas reais. [Guia de Booking do Wellhub](https://developers.wellhub.com/product/booking-api/1.0/getting-started)
+
+Para conferir a ativação em homologação, faça uma reserva pelo aplicativo da operadora para uma aula existente, confira o aluno e o horário na Agenda e cancele a mesma reserva pelo aplicativo. A equipe deve encontrar uma única linha atualizada, e o total de presenças deve permanecer igual.
 
 ## Turno acompanhado na JV
 

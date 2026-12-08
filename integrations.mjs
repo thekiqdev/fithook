@@ -11,7 +11,7 @@ function withDeadline(promise, ms) {
   });
 }
 
-function httpsRequest(url, options={}) {
+export function httpsRequest(url, options={}) {
   return new Promise((resolve,rejectPromise) => {
     const target=new URL(url);
     const method=options.method || 'GET';
@@ -43,7 +43,7 @@ function httpsRequest(url, options={}) {
         finish(rejectPromise,Object.assign(new Error('Timeout'),{name:'TimeoutError'}));
       });
       res.on('data', chunk => chunks.push(chunk));
-      res.on('end', () => finish(resolve,new Response(Buffer.concat(chunks),{status:res.statusCode||0,headers:res.headers})));
+      res.on('end', () => finish(resolve,new Response([204,205,304].includes(res.statusCode)?null:Buffer.concat(chunks),{status:res.statusCode||0,headers:res.headers})));
     });
     const abort=err => {
       req.destroy();

@@ -18,7 +18,7 @@ const paths = {
 };
 const icon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${paths[name]}</svg>`;
 const brand = '<div class="brand"><span class="logomark" aria-hidden="true"><i></i><i></i><i></i></span>fithook</div>';
-const pageNames = {home:'Hoje',users:'Alunos',plans:'Planos',ranking:'Ranking',link:'Integrações'};
+const pageNames = {home:'Hoje',calendar:'Agenda',users:'Alunos',plans:'Planos',ranking:'Ranking',link:'Integrações'};
 const statusNames = {confirmed:'Confirmado',registration:'Aguardando cadastro',presence:'Aguardando presença',paused:'Integração pausada',student_paused:'Aluno pausado',student_deleted:'Cadastro excluído',expired:'Expirado',pending:'Pendente',reversed:'Estornado',sending:'Enviando à operadora',review:'Conferir no portal'};
 const unitPref = Number(localStorage.getItem('pista.unit')) || null;
 const token = new URLSearchParams(location.search).get('convite');
@@ -28,7 +28,7 @@ const avatar = (name,id) => `<span class="avatar t${id%4}">${esc((name||'?').spl
 const labelDate = new Intl.DateTimeFormat('pt-BR',{weekday:'long',day:'numeric',month:'long',timeZone:'America/Sao_Paulo'});
 const dayFmt = new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo'});
 const timeFmt = new Intl.DateTimeFormat('pt-BR',{hour:'2-digit',minute:'2-digit',timeZone:'America/Sao_Paulo'});
-const pageHash={home:'',users:'#alunos',plans:'#planos',ranking:'#ranking',link:'#integracoes'};
+const pageHash={home:'',calendar:'#agenda',users:'#alunos',plans:'#planos',ranking:'#ranking',link:'#integracoes'};
 let state, unit = unitPref, page=Object.keys(pageHash).find(key=>pageHash[key]===location.hash)||'home', filter='all', search='', noticeTimer, version=0;
 async function api(path,body,params={}) {
   const url = new URL('/api/'+path,location.origin);
@@ -364,7 +364,7 @@ function authDialog(mode,inviteCode='') {
   dialog.querySelector('form').onsubmit=submit(async data=>{
     if(inviteCode&&!recover)data.code=inviteCode;
     const result=await api('auth/'+mode,data);
-    unit=result.unit;localStorage.setItem('pista.unit',unit);page='plans';search='';filter='all';
+    unit=result.unit;localStorage.setItem('pista.unit',unit);page=location.hash==='#agenda'?'calendar':'plans';search='';filter='all';
     if(inviteCode&&!recover)history.replaceState(null,'','/');
     await refresh(true);
     dialog.close();
@@ -383,9 +383,74 @@ function teamDialog() {
     modal('Convite de equipe',`<p class="sub">Convite individual válido por 48 horas. ${location.protocol==='https:'?'Compartilhe com a pessoa convidada.':'Abra o link neste computador.'}</p><label class="recovery">Link de convite<input readonly value="${esc(url.href)}"></label>${btn('copy','Copiar link')}`);
   });
 }
+let agendaFrom=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo'}).format(Date.now());
+let agendaVersion=0, agendaSources=[];
+const bookingLabels=new Map(Object.entries({active:'Ativa',confirmed:'Confirmada',requested:'Solicitada',pending:'Pendente',cancelled:'Cancelada',late_cancelled:'Cancelada fora do prazo',expired:'Expirada',rejected:'Recusada'}));
+function agendaPage(){
+  agendaSources=[];
+  return `<div class="heading"><div><h1>Agenda</h1><p class="sub">Reservas dos aplicativos parceiros, no horário de São Paulo.</p></div></div>
+    <section class="panel"><div class="panel-head"><h2>Reservas da semana</h2><div class="actions">
+    <label class="agenda-date">A partir de <input id="agenda-from" type="date" value="${esc(agendaFrom)}"></label>${btn('agenda-refresh','Atualizar','small')}</div></div>
+    <div id="agenda-rows" aria-live="polite"><p class="empty">Buscando reservas…</p></div></section>
+    <section class="agenda-connections" aria-label="Conexões da agenda" id="agenda-sources"></section>`;
+}
+function bookingRows(rows){
+  if(!rows.length)return '<p class="empty">Nenhuma reserva recebida para estes sete dias.</p>';
+  return '<ul class="booking-list">'+rows.map(r=>{
+    const time=r.starts==null?'Horário a confirmar':dayFmt.format(r.starts)+' · '+timeFmt.format(r.starts);
+    const badge=['cancelled','late_cancelled','expired','rejected'].includes(r.status)?'expired':['active','confirmed'].includes(r.status)?'confirmed':'';
+    return `<li><div><strong>${esc(r.person||'Nome não informado')}</strong><span>${esc(r.class_name||'Aula a identificar')} · ${esc(time)}</span></div><div>${providerTag(r.provider)}<span class="badge ${badge}">${esc(bookingLabels.get(r.status)||r.status)}</span></div></li>`;
+  }).join('')+'</ul>';
+}
+function bookingSources(sources){
+  if(!sources.length)return '<p class="sub">Entre na conta da unidade para conectar as agendas.</p>';
+  return sources.map(s=>{
+    const well=s.provider==='Wellhub';
+    const status=s.ready?(well?'Recebimento habilitado':'Conectada'):s.configured?'Pronta para conectar':'Configuração pendente';
+    const action=s.ready && well?'Ver endereço':s.ready?'':s.configured?'Conectar':'Ver configuração';
+    return `<div class="card"><div>${providerTag(s.provider)}<p class="sub">${status}${well && s.sandbox?' · Homologação':''}</p></div>${state.role==='admin'&&action?btn('agenda-connect:'+s.provider,action,'small'):''}</div>`;
+  }).join('');
+}
+async function loadAgenda(){
+  const rows=$('#agenda-rows'), sources=$('#agenda-sources'), ticket=++agendaVersion, selected=unit;
+  if(!rows)return;
+  try {
+    const data=await api('bookings',null,{from:agendaFrom});
+    if(ticket!==agendaVersion || unit!==selected || !rows.isConnected)return;
+    agendaSources=data.sources;
+    for(const [el,html] of [[rows,bookingRows(data.rows)],[sources,bookingSources(data.sources)]]){
+      if(el.lastMarkup!==html){el.innerHTML=html;el.lastMarkup=html;}
+    }
+  }catch(err){
+    if(ticket===agendaVersion && unit===selected && rows.isConnected){
+      rows.lastMarkup=null; rows.innerHTML=`<p class="empty" role="alert">${esc(err.message)}</p>`;
+      if(err.status===401 || err.status===403){sources.replaceChildren();sources.lastMarkup=null;agendaSources=[];}
+    }
+  }
+}
+function bookingDialog(provider){
+  const source=agendaSources.find(item=>item.provider===provider);
+  if(!source || state.role!=='admin')return;
+  const well=provider==='Wellhub', title='Agenda · '+provider;
+  if(!source.configured){
+    modal(title,`<p class="setup-lead">${well?'Configure o Gym ID desta unidade, o token com acesso a Booking e a chave de assinatura no servidor.':'Configure a origem pública, a chave do parceiro TotalPass e o segredo de webhook no servidor.'}</p>${btn('close','Entendi')}`);return;
+  }
+  if(well && source.ready){
+    modal(title,`<p class="setup-lead">Combine com o Wellhub o envio de solicitações e cancelamentos para este endereço. Mantenha a confirmação de vagas no integrador responsável para evitar que as solicitações expirem.</p><label class="recovery">Endereço de recebimento<input readonly value="${esc(source.webhook)}"></label>${btn('copy','Copiar endereço')}`);return;
+  }
+  const fields=well?'<p class="setup-lead">Habilite a agenda desta unidade para obter o endereço de recebimento do Wellhub.</p>':
+    '<p class="setup-lead">Use a chave da unidade com Booking habilitado. As reservas dos próximos sete dias serão importadas.</p><label>Chave da unidade<input type="password" name="placeKey" required maxlength="256" autocomplete="off"></label>';
+  modal(title,form(fields,well?'Habilitar recebimento':'Conectar agenda'));
+  dialog.querySelector('form').onsubmit=submit(async data=>{
+    await api('booking-connect',{provider,...data});dialog.close();await loadAgenda();
+    if(well && agendaSources.find(s=>s.provider===provider)?.ready)bookingDialog(provider);
+    else notice(well?'Recebimento habilitado.':'Agenda TotalPass conectada.');
+  });
+}
 function render() {
   app.innerHTML=`<div class="layout"><aside class="rail">${brand}<nav class="nav" aria-label="Navegação principal">${Object.entries(pageNames).map(([key,label])=>`<button data-page="${key}" class="${page===key?'active':''}" ${page===key?'aria-current="page"':''}>${icon(key)}${label}</button>`).join('')}</nav><div class="railfoot"><span class="avatar">${icon('users')}</span><div>${esc(state.account?.name||'Recepção')}<small>${roleNames[state.role]}</small></div></div></aside>
-  <main class="main"><header class="top"><label class="unit">${icon('pin')}<select id="unit" aria-label="Selecionar unidade">${state.units.map(u=>`<option value="${u.id}" ${u.id===unit?'selected':''}>${esc(u.name)}</option>`).join('')}</select></label><div class="tools">${state.account?btn('account','Minha conta','small'):'<span class="demo"><i></i>Demonstração</span>'+btn('login','Entrar','small')}</div></header><div class="content">${page==='home'?dashboard():page==='users'?students():page==='plans'?plansPage():page==='ranking'?rankingPage():connections()}</div></main></div>`;
+  <main class="main"><header class="top"><label class="unit">${icon('pin')}<select id="unit" aria-label="Selecionar unidade">${state.units.map(u=>`<option value="${u.id}" ${u.id===unit?'selected':''}>${esc(u.name)}</option>`).join('')}</select></label><div class="tools">${state.account?btn('account','Minha conta','small'):'<span class="demo"><i></i>Demonstração</span>'+btn('login','Entrar','small')}</div></header><div class="content">${page==='home'?dashboard():page==='calendar'?agendaPage():page==='users'?students():page==='plans'?plansPage():page==='ranking'?rankingPage():connections()}</div></main></div>`;
+  if(page==='calendar')loadAgenda();
 }
 const selectProvider = (value,privateOption=false) => `<label>Operadora<select name="provider">${(privateOption?['Particular','TotalPass','Wellhub']:['TotalPass','Wellhub']).map(p=>`<option ${p===value?'selected':''}>${p}</option>`).join('')}</select></label>`;
 const studentFields = (v={}) => `${contactFields()}${selectProvider(v.provider||'Particular',true)}<label class="member-field" ${!v.provider?'hidden':''}>Identificador na operadora<input name="member" maxlength="80" ${!v.provider?'disabled':'required'} value="${esc(v.member||'')}" placeholder="Ex. DEMO-107"></label>`;
@@ -488,6 +553,8 @@ document.addEventListener('click',async e=>{
     if(action==='account'){accountDialog();return;}
     if(action==='team'){teamDialog();return;}
     if(action==='setup'){setupDialog(arg);return;}
+    if(action==='agenda-refresh'){await loadAgenda();return;}
+    if(action==='agenda-connect'){bookingDialog(arg);return;}
     if(action==='acceptteam'){
       const result=await api('auth/join',{code:new URLSearchParams(location.search).get('equipe')});
       unit=result.unit;localStorage.setItem('pista.unit',unit);history.replaceState(null,'','/');await refresh(true);dialog.close();return;
@@ -582,6 +649,11 @@ document.addEventListener('change',async e=>{if(e.target.name==='provider' && e.
     if(e.target.value && e.target.validity.valid){rankMonth=e.target.value;render();}
     return;
   }
+  if(e.target.id==='agenda-from'){
+    if(e.target.value && e.target.validity.valid){agendaFrom=e.target.value;await loadAgenda();}
+    else e.target.value=agendaFrom;
+    return;
+  }
   if(e.target.id==='unit'){
   const previous=unit;unit=Number(e.target.value);filter='all';search='';
   app.inert=true;
@@ -600,6 +672,10 @@ async function init(){
     if(state?.account) modal('Participar da unidade',btn('acceptteam','Aceitar convite','primary'));
     else authDialog('signup',invitation);
   }
-  setInterval(()=>{if(state && !document.hidden && !dialog.open && !app.inert && ['home','ranking'].includes(page) && !app.contains(document.activeElement))refresh(true).catch(()=>notice('Sem conexão com o painel.'));},15000);
+  setInterval(()=>{
+    if(!state || document.hidden || dialog.open || app.inert)return;
+    if(page==='calendar')loadAgenda();
+    if(['home','ranking'].includes(page) && !app.contains(document.activeElement))refresh(true).catch(()=>notice('Sem conexão com o painel.'));
+  },15000);
 }
 init().catch(err=>{app.innerHTML=`<p class="loading" role="alert">${esc(err.message)} <a href="/">Voltar ao painel</a></p>`;});

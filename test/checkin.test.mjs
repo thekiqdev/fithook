@@ -99,6 +99,19 @@ test('primeira visita, presença, repetição, convites e isolamento entre unida
   const teamInvite=await write('team-invite',{role:'desk'});
   const staff=await request('auth/signup',{name:'Recepção',email:'balcao@example.test',password:user.password,code:teamInvite.data.code});
   assert.equal(staff.status,200);
+  await t.test('a equipe consulta a agenda, e somente o administrador habilita o recebimento',async()=>{
+    assert.equal((await request('bookings?unit='+privateUnit)).status,403);
+    assert.equal((await request('bookings?from=2026-02-31',null,staff.cookie)).status,400);
+    assert.equal((await request('booking-connect',{provider:'Wellhub'},staff.cookie)).status,403);
+    assert.equal((await write('booking-connect',{provider:'Wellhub'})).status,200);
+    const schedule=await request('bookings',null,staff.cookie);
+    assert.deepEqual(schedule.data.rows,[]);
+    assert.equal(schedule.data.sources[1].ready,true);
+    assert.equal(schedule.data.sources[1].webhook,undefined);
+    assert.equal((await request('bookings',null,owner.cookie)).data.sources[1].webhook,'https://example.test/hooks/bookings/wellhub');
+    const rejected=await fetch(base+'/hooks/bookings/wellhub',{method:'POST',body:'{}',headers:{'Content-Type':'application/json'}});
+    assert.equal(rejected.status,403);
+  });
   await t.test('somente o administrador vê os nomes das configurações TotalPass pendentes',async()=>{
     const connection=async cookie=>(await request('state',null,cookie)).data.connections.find(c=>c.provider==='TotalPass');
     const admin=await connection(owner.cookie);

@@ -1,6 +1,7 @@
 import { setupAccounts } from './accounts.mjs';
 import { setupPlans } from './plans.mjs';
 import { setupIntegrations } from './integrations.mjs';
+import { setupBookings } from './bookings.mjs';
 import { monthlyRanking } from './ranking.mjs';
 import { whatsappDigits } from './public/whatsapp.js';
 import dns from 'node:dns';
@@ -43,6 +44,8 @@ function field(value, max = 80) {
 const shared = {db,one,query,run,field,reject,transaction,createUnit};
 const accounts = setupAccounts(shared,Boolean(publicOrigin));
 const operators = setupIntegrations(shared);
+const bookings = setupBookings(shared);
+setInterval(()=>bookings.fetchDetails().catch(()=>console.error('Falha ao consultar detalhes das reservas.')),5000).unref();
 const plans = setupPlans(shared);
 function providerOf(value) {
   if (!providers.includes(value)) reject(400, 'Operadora inválida.');
@@ -160,7 +163,12 @@ async function handle(req,res) {
     res.setHeader('Referrer-Policy','no-referrer');
     if (req.method==='POST' && url.pathname.startsWith('/hooks/')) {
       if (req.headers['content-type']?.split(';')[0]!=='application/json') reject(415,'Use JSON.');
-      operators.receive(url.pathname,await readRaw(req),req.headers['x-gympass-signature']);
+      const raw=await readRaw(req),signature=req.headers['x-gympass-signature'];
+      if (url.pathname.startsWith('/hooks/bookings/')) {
+        const event=await bookings.receive(url.pathname,raw,signature);
+        return json(200,event ?? {received:true});
+      }
+      operators.receive(url.pathname,raw,signature);
       return json(200,{received:true});
     }
     if (req.method==='GET' && /^\/hooks\/totalpass\/\d+\/[0-9a-f]{64}$/.test(url.pathname)) {
@@ -191,6 +199,18 @@ async function handle(req,res) {
     const access=units.find(u=>u.id===selected);
     if (!access) reject(403,'Você não tem acesso a esta unidade.');
     const unit=unitById(access.id), role=access.role || 'demo';
+    if (url.pathname==='/api/bookings' && !post) {
+      const day=url.searchParams.get('from') || pilotDate.format(Date.now());
+      const from=Date.parse(day+'T00:00:00-03:00');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(from) || pilotDate.format(from)!==day)
+        reject(400,'Informe uma data válida.');
+      return json(200,{sources:role==='demo'?[]:bookings.sources(unit.id,role==='admin'),rows:bookings.list(unit.id,from,from+7*86400000)});
+    }
+    if (url.pathname==='/api/booking-connect' && post) {
+      if (role!=='admin') reject(403,'A conexão da agenda exige o administrador da unidade.');
+      await bookings.connect(unit.id,providerOf(body.provider),body.placeKey);
+      return json(200,{ok:true});
+    }
     if (url.pathname==='/api/pilot-shift') {
       const day=pilotDate.format(Date.now());
       if(post) {
