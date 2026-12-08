@@ -1,0 +1,153 @@
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+
+const total = 'https://gym-service-api.totalpass.com';
+const digest = value => createHash('sha256').update(value).digest('hex');
+
+export function createOperatorTables(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS operator_bindings(
+      unit INTEGER NOT NULL REFERENCES private_units(unit), provider TEXT NOT NULL, identity TEXT NOT NULL,
+      ready INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(unit,provider), UNIQUE(provider,identity)
+    );
+    CREATE TABLE IF NOT EXISTS operator_events(
+      visit INTEGER PRIMARY KEY REFERENCES visits(id), expires INTEGER NOT NULL, endpoint TEXT,
+      outcome TEXT NOT NULL DEFAULT 'waiting', environment TEXT NOT NULL
+    );
+  `);
+}
+
+export function setupIntegrations({db,one,run,reject,transaction}, env=process.env, request=fetch) {
+  db.exec("UPDATE operator_events SET outcome='review',endpoint=NULL WHERE outcome='sending'");
+  const wellUnits=JSON.parse(env.PISTA_WELLHUB_UNITS || '{}');
+  const sandbox=env.PISTA_WELLHUB_ENV !== 'production';
+  const origin=env.PISTA_WEBHOOK_ORIGIN || '';
+  if (origin && (new URL(origin).protocol!=='https:' || new URL(origin).origin !== origin)) {
+    throw new Error('PISTA_WEBHOOK_ORIGIN deve conter apenas a origem HTTPS pública.');
+  }
+  const tpPath=unit=>'/hooks/totalpass/'+unit+'/'+createHmac('sha256',env.PISTA_WEBHOOK_SECRET).update(String(unit)).digest('hex');
+  const binding=(unit,provider)=>one('SELECT * FROM operator_bindings WHERE unit=? AND provider=?',unit,provider);
+  function info(unit,provider) {
+    const row=binding(unit,provider);
+    const configured=provider==='TotalPass'
+      ? !!(origin && env.PISTA_TOTALPASS_PARTNER_KEY && env.PISTA_WEBHOOK_SECRET?.length>=32)
+      : !!(origin && env.PISTA_WELLHUB_TOKEN && env.PISTA_WELLHUB_SIGNING_KEY && /^\d+$/.test(String(wellUnits[unit]??'')));
+    const ready=!!row?.ready && configured && (provider==='TotalPass' || row.identity===wellIdentity(unit));
+    return {configured,ready,sandbox:provider==='Wellhub' && sandbox};
+  }
+  const wellIdentity=unit=>(sandbox?'sandbox:':'production:')+wellUnits[unit];
+  const inProgress=new Set();
+  async function connect(unit,provider,key) {
+    if (!info(unit,provider).configured) reject(409,'Aguardando configuração da operadora pelo responsável técnico.');
+    if (info(unit,provider).ready) return;
+    const lock=unit+provider;
+    if (inProgress.has(lock)) reject(409,'A ativação desta unidade está em andamento.');
+    inProgress.add(lock);
+    try {
+      let identity, token;
+      if (provider==='TotalPass') {
+        if (typeof key!=='string' || !key.trim() || key.length>256) reject(400,'Informe a chave da unidade.');
+        key=key.trim();
+        const auth=await remote(total+'/partner/auth',{partner_api_key:env.PISTA_TOTALPASS_PARTNER_KEY,place_api_key:key});
+        if (auth.status!==201) reject(502,'A TotalPass não autenticou a unidade. Confira a chave no portal.');
+        const data=await auth.json();
+        if (data.place?.placeApiKey!==key || typeof data.token!=='string' || !data.token) reject(502,'Resposta de autenticação inesperada da TotalPass.');
+        identity=digest(key);
+        token=data.token;
+      } else identity=wellIdentity(unit);
+      const other=one('SELECT unit FROM operator_bindings WHERE provider=? AND identity=?',provider,identity);
+      if (other && other.unit!==unit) reject(409,'Esta identificação já está vinculada a outra unidade.');
+      const previous=binding(unit,provider);
+      if (previous && previous.identity!==identity) reject(409,'Confira o vínculo anterior com a equipe técnica.');
+      run('INSERT OR IGNORE INTO operator_bindings(unit,provider,identity) VALUES(?,?,?)',unit,provider,identity);
+      if (provider==='TotalPass') {
+        const url=origin+tpPath(unit), headers={Authorization:'Bearer '+token};
+        const listing=await remote(total+'/partner/webhook/get',null,headers);
+        const list=listing.status===200 ? (await listing.json()).webhooks : null;
+        if (!Array.isArray(list)) reject(502,'A consulta de webhooks falhou. Tente conectar novamente.');
+        if (!list.some(h=>h.webhook_type==='CHECKIN' && h.webhook_url===url)) {
+          const created=await remote(total+'/partner/webhook/create',{webhook_url:url,webhook_type:'CHECKIN'},headers);
+          if (created.status!==201) reject(502,'A TotalPass não confirmou o cadastro do webhook.');
+        }
+      }
+      run('UPDATE operator_bindings SET ready=1 WHERE unit=? AND provider=?',unit,provider);
+    } catch(err) {
+      if (err.status) throw err;
+      reject(502,'Não foi possível concluir a conexão com a operadora. Tente novamente.');
+    } finally {inProgress.delete(lock);}
+  }
+  function remote(url,body,headers={}) {
+    return request(url,{method:body===null?'GET':'POST',redirect:'error',signal:AbortSignal.timeout(8000),
+      headers:{'Content-Type':'application/json',...headers},body:body===null?undefined:JSON.stringify(body)});
+  }
+  function receive(path,raw,signature) {
+    let provider, unit, member, at, expires, endpoint=null, key;
+    const invalid=()=>reject(400,'Evento inválido.');
+    let data;
+    try {data=JSON.parse(raw.toString('utf8'));} catch {invalid();}
+    if (path==='/hooks/wellhub') {
+      provider='Wellhub';
+      if (!env.PISTA_WELLHUB_SIGNING_KEY || !/^[0-9a-f]{40}$/i.test(signature || '') ||
+        !timingSafeEqual(createHmac('sha1',env.PISTA_WELLHUB_SIGNING_KEY).update(raw).digest(),Buffer.from(signature,'hex'))) reject(403,'Assinatura inválida.');
+      const e=data?.event_data;
+      if (data?.event_type!=='checkin' || !/^\d{13}$/.test(e?.user?.unique_token || '') || typeof e.user.unique_token!=='string' ||
+        !Number.isSafeInteger(e.timestamp) || !Number.isSafeInteger(e.gym?.id)) invalid();
+      const row=one("SELECT unit FROM operator_bindings WHERE provider='Wellhub' AND identity=?", (sandbox?'sandbox:':'production:')+e.gym.id);
+      unit=row?.unit;
+      member=e.user.unique_token;
+      at=e.timestamp<1e12?e.timestamp*1000:e.timestamp;
+      expires=at+20*60000;
+      key=JSON.stringify([unit,member,at]);
+    } else {
+      provider='TotalPass';
+      const match=/^\/hooks\/totalpass\/(\d+)\/([0-9a-f]{64})$/.exec(path);
+      if (!match || !env.PISTA_WEBHOOK_SECRET || !timingSafeEqual(Buffer.from(path),Buffer.from(tpPath(match[1])))) reject(403,'Endereço inválido.');
+      unit=Number(match[1]);
+      if (data?.type!=='CHECK_IN_CREATED' || typeof data.user?.code!=='string' || !/^[\w-]{1,80}$/.test(data.user.code)) invalid();
+      member=data.user.code.toUpperCase();
+      endpoint=data.endpoint;
+      if (typeof endpoint!=='string' || endpoint.length>2048 ||
+        !/^https:\/\/gym-service-api\.totalpass\.com\/webhook_confirmations\/[a-zA-Z0-9_=-]+$/.test(endpoint)) invalid();
+      at=Date.parse(data.check_in?.started_at);
+      expires=Math.min(Date.parse(data.check_in?.expires_at),at+90*60000);
+      key=endpoint;
+    }
+    if (!unit || !info(unit,provider).ready) reject(403,'Unidade sem conexão.');
+    if (!Number.isSafeInteger(at) || !Number.isSafeInteger(expires) || expires<=at || at>Date.now()+60000) invalid();
+    const event='operator:'+digest(key);
+    transaction(()=>{
+      if (one('SELECT id FROM visits WHERE unit=? AND provider=? AND event=?',unit,provider,event)) return;
+      if (expires<=Date.now()) return;
+      const visit=run('INSERT INTO visits(unit,provider,member,event,at,presence) VALUES(?,?,?,?,?,0)',unit,provider,member,event,at).lastInsertRowid;
+      run('INSERT INTO operator_events(visit,expires,endpoint,environment) VALUES(?,?,?,?)',visit,expires,endpoint,
+        provider==='Wellhub' && sandbox?'sandbox':'operator');
+    });
+  }
+  async function attend(unit,id) {
+    const row=one(`SELECT v.*,e.expires,e.endpoint,e.outcome FROM operator_events e JOIN visits v ON v.id=e.visit
+      WHERE v.unit=? AND v.id=?`,unit,id);
+    if (!row) return false;
+    if (row.confirmed) return true;
+    if (row.outcome!=='waiting') reject(409,'Consulte a situação da entrada no painel e no portal da operadora.');
+    if (row.expires<=Date.now()) reject(409,'O prazo desta entrada expirou.');
+    if (!info(unit,row.provider).ready) reject(409,'A conexão da unidade está indisponível.');
+    if (!one('SELECT 1 FROM student_links WHERE unit=? AND provider=? AND member=?',unit,row.provider,row.member)) reject(409,'Vincule o aluno antes de registrar a presença.');
+    transaction(()=>{
+      run("UPDATE operator_events SET outcome='sending' WHERE visit=?",id);
+      run('UPDATE visits SET presence=1 WHERE id=?',id);
+    });
+    let ok=false;
+    try {
+      const response=row.provider==='TotalPass'
+        ? await request(row.endpoint,{method:'POST',redirect:'error',signal:AbortSignal.timeout(8000)})
+        : await remote((sandbox?'https://apitesting.partners.gympass.com':'https://api.partners.gympass.com')+'/access/v1/validate',
+          {gympass_id:row.member},{Authorization:'Bearer '+env.PISTA_WELLHUB_TOKEN,'X-Gym-Id':String(wellUnits[unit])});
+      ok=response.status===200;
+    } catch { /* A timeout may follow a successful remote validation. */ }
+    transaction(()=>{
+      run('UPDATE operator_events SET outcome=?,endpoint=NULL WHERE visit=?',ok?'confirmed':'review',id);
+      if (ok) run('UPDATE visits SET confirmed=1 WHERE id=?',id);
+    });
+    return true;
+  }
+  return {info,connect,receive,attend};
+}

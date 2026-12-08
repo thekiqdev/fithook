@@ -1,0 +1,9 @@
+**
+!package.json
+!*.mjs
+!public/
+!public/**
+!scripts/
+!scripts/*.mjs
+!deploy/
+!deploy/nginx.conf.template

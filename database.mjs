@@ -1,0 +1,125 @@
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { randomUUID } from 'node:crypto';
+import { migratePlans } from './plans.mjs';
+import { createOperatorTables } from './integrations.mjs';
+
+export const providers = ['TotalPass', 'Wellhub'];
+
+export function openDatabase(dir = process.env.PISTA_DATA_DIR || fileURLToPath(new URL('./.data/', import.meta.url))) {
+  mkdirSync(dir, {recursive:true});
+  const db = new DatabaseSync(join(dir,'pista.sqlite'));
+  db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000');
+  const query = (sql, ...args) => db.prepare(sql).all(...args);
+  const one = (sql, ...args) => db.prepare(sql).get(...args);
+  const run = (sql, ...args) => db.prepare(sql).run(...args);
+  function createUnit(name) {
+    const id = Number(run('INSERT INTO units(name,invite) VALUES(?,?)', name, randomUUID()).lastInsertRowid);
+    for (const provider of providers) run('INSERT INTO connections(unit,provider) VALUES(?,?)', id, provider);
+    return id;
+  }
+  return {db,one,query,run,createUnit};
+}
+
+function seedDemo({one,run,createUnit}) {
+  if (!one('SELECT id FROM units LIMIT 1')) {
+    const id = createUnit('Arena Central');
+    createUnit('Estúdio Norte');
+    const names = ['Marina Costa','Bruno Rocha','Lívia Santos','Caio Martins','Ana Ribeiro','Pedro Alves'];
+    names.forEach((name, i) => {
+      const provider = providers[i % 2], member = 'DEMO-' + (101 + i);
+      run('INSERT INTO students(unit,name,provider,member) VALUES(?,?,?,?)', id,name,provider,member);
+      run('INSERT INTO visits(unit,provider,member,event,at,presence,confirmed) VALUES(?,?,?,?,?,?,?)',
+        id,provider,member,randomUUID(),Date.now() - (i + 1) * 60000, i !== 2 ? 1 : 0, i !== 2 ? 1 : 0);
+    });
+  }
+  // Add the pilot alongside existing demo units, including on older local databases.
+  if (one('SELECT id FROM units WHERE name=?','JV Futevolei')) return;
+  const unit = createUnit('JV Futevolei');
+  const roster = [
+    ['Júlia Reis','Particular'], ['Luana Melo','Particular'],
+    ['Rafael Lima','TotalPass'], ['Iara Duarte','Wellhub']
+  ];
+  roster.forEach(([name, provider], index) => {
+    const member = 'JV-DEMO-' + (101 + index);
+    const student = run('INSERT INTO students(unit,name,provider,member) VALUES(?,?,?,?)',unit,name,provider,member);
+    if (provider === 'Particular') {
+      run('INSERT INTO packages(student,lessons,price_cents) VALUES(?,?,?)',student.lastInsertRowid,8,16000);
+    }
+    if (index === 1 || index === 2) {
+      run('INSERT INTO visits(unit,provider,member,event,at,presence,confirmed) VALUES(?,?,?,?,?,?,?)',
+        unit,provider,member,randomUUID(),Date.now(),Number(index === 1),Number(index === 1));
+    }
+  });
+}
+
+function baseline(store, demo) {
+  const {db,one,run,query} = store;
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS units(id INTEGER PRIMARY KEY, name TEXT NOT NULL, invite TEXT NOT NULL UNIQUE, enrollment INTEGER NOT NULL DEFAULT 1);
+    CREATE TABLE IF NOT EXISTS connections(unit INTEGER REFERENCES units(id), provider TEXT, enabled INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(unit, provider));
+    CREATE TABLE IF NOT EXISTS students(id INTEGER PRIMARY KEY, unit INTEGER REFERENCES units(id), name TEXT NOT NULL, provider TEXT NOT NULL, member TEXT NOT NULL, UNIQUE(unit,provider,member));
+    CREATE TABLE IF NOT EXISTS visits(id INTEGER PRIMARY KEY, unit INTEGER REFERENCES units(id), provider TEXT NOT NULL, member TEXT NOT NULL, event TEXT NOT NULL, at INTEGER NOT NULL, presence INTEGER NOT NULL, confirmed INTEGER NOT NULL DEFAULT 0, UNIQUE(unit,provider,event));
+    CREATE TABLE IF NOT EXISTS packages(student INTEGER PRIMARY KEY REFERENCES students(id), lessons INTEGER NOT NULL CHECK(lessons>0), price_cents INTEGER NOT NULL CHECK(price_cents>=0));
+    CREATE TABLE IF NOT EXISTS pilot_observations(
+      unit INTEGER NOT NULL REFERENCES units(id), day TEXT NOT NULL, task TEXT NOT NULL,
+      result TEXT NOT NULL, note TEXT NOT NULL, revision INTEGER NOT NULL,
+      PRIMARY KEY(unit,day,task)
+    );
+  `);
+  const cols=query('PRAGMA table_info(students)').map(c=>c.name);
+  for(const [name,type] of Object.entries({whatsapp:"TEXT NOT NULL DEFAULT ''",status:"TEXT NOT NULL DEFAULT 'active'",revision:'INTEGER NOT NULL DEFAULT 0'})) {
+    if(!cols.includes(name))db.exec('ALTER TABLE students ADD COLUMN '+name+' '+type);
+  }
+  if(!query('PRAGMA table_info(visits)').some(c=>c.name==='former_student'))
+    db.exec('ALTER TABLE visits ADD COLUMN former_student INTEGER REFERENCES students(id)');
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS accounts(id INTEGER PRIMARY KEY,name TEXT NOT NULL,email TEXT NOT NULL UNIQUE,salt TEXT NOT NULL,password_hash TEXT NOT NULL,recovery TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS private_units(unit INTEGER PRIMARY KEY REFERENCES units(id));
+    CREATE TABLE IF NOT EXISTS team(account INTEGER REFERENCES accounts(id),unit INTEGER REFERENCES private_units(unit),role TEXT NOT NULL,PRIMARY KEY(account,unit));
+    CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY,account INTEGER NOT NULL REFERENCES accounts(id),expires INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS team_invites(hash TEXT PRIMARY KEY,unit INTEGER NOT NULL REFERENCES private_units(unit),role TEXT NOT NULL,expires INTEGER NOT NULL);
+  `);
+  createOperatorTables(db);
+  if (demo) seedDemo(store);
+  migratePlans(store);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS student_links(
+      unit INTEGER NOT NULL REFERENCES units(id),
+      student INTEGER NOT NULL REFERENCES students(id),
+      provider TEXT NOT NULL CHECK(provider IN ('TotalPass','Wellhub')),
+      member TEXT NOT NULL,
+      PRIMARY KEY(unit,provider,member),
+      UNIQUE(student,provider)
+    );
+    INSERT INTO student_links(unit,student,provider,member)
+      SELECT unit,id,provider,member FROM students WHERE provider IN ('TotalPass','Wellhub')
+      ON CONFLICT DO NOTHING;
+  `);
+  if (demo) {
+    const demoUnit=one("SELECT u.id FROM units u LEFT JOIN private_units p ON p.unit=u.id WHERE u.name='JV Futevolei' AND p.unit IS NULL");
+    if (demoUnit) {
+      run("INSERT OR IGNORE INTO plans(unit,name,kind,price_cents) VALUES(?,'Mensal de futevôlei','monthly',18000)",demoUnit.id);
+      run("INSERT OR IGNORE INTO plans(unit,name,kind,price_cents,lessons) VALUES(?,'Aula avulsa','classes',3000,1)",demoUnit.id);
+    }
+  }
+}
+
+export function migrateDatabase(store, {demo=!process.env.PISTA_PUBLIC_ORIGIN && process.env.NODE_ENV !== 'production'}={}) {
+  const {db} = store;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const version = store.one('PRAGMA user_version').user_version;
+    if (version > 1) throw new Error('O banco exige uma versão mais recente do fithook.');
+    if (version === 0) {
+      baseline(store, demo);
+      db.exec('PRAGMA user_version=1');
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}

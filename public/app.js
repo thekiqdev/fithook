@@ -1,0 +1,549 @@
+import { maskWhatsApp, whatsappDigits } from './whatsapp.js';
+
+const $ = selector => document.querySelector(selector);
+const app = $('#app'), dialog = $('#dialog'), formContent = $('#form-content');
+const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+const paths = {
+  whatsapp:'<path d="M20.8 11.6a9 9 0 0 1-13.2 8l-5 1.4 1.4-4.8a9 9 0 1 1 16.8-4.6Z"/><path fill="currentColor" stroke="none" d="M8.4 6.6c-.7 0-1.4 1-1.4 2 0 2.4 3.6 6.8 7.4 7.3 1.4.2 2.4-.9 2.5-1.8 0-.3 0-.5-.3-.6l-2-1c-.2-.1-.4-.1-.6.2l-.8.9c-.2.2-.4.1-.6 0-1.6-.7-2.6-1.7-3.3-3-.1-.2-.1-.3.1-.5l.7-.9c.1-.2.1-.4 0-.6L9.2 7c-.1-.4-.4-.4-.8-.4Z"/>',
+  home:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  users:'<circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2m1-15a3 3 0 0 1 0 6m2 3a5 5 0 0 1 3 5"/>',
+  link:'<path d="m10 14 4-4m-5-2 2-2a5 5 0 0 1 7 7l-2 2m-1 1-2 2a5 5 0 0 1-7-7l2-2"/>',
+  plans:'<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M7 15h5"/>',
+  ranking:'<path d="M4 20v-7h5v7m0 0V5h6v15m0 0v-10h5v10M2 20h20"/>',
+  pin:'<path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2"/>',
+  check:'<path d="m4 12 5 5 11-11"/>',clock:'<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',
+  plus:'<path d="M12 5v14M5 12h14"/>',close:'<path d="m6 6 12 12M18 6 6 18"/>',
+  calendar:'<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18"/>',
+  pulse:'<path d="M2 13h5l3-8 4 14 3-8 2 2h3"/>'
+};
+const icon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${paths[name]}</svg>`;
+const brand = '<div class="brand"><span class="logomark" aria-hidden="true"><i></i><i></i><i></i></span>fithook</div>';
+const pageNames = {home:'Hoje',users:'Alunos',plans:'Planos',ranking:'Ranking',link:'Integrações'};
+const statusNames = {confirmed:'Confirmado',registration:'Aguardando cadastro',presence:'Aguardando presença',paused:'Integração pausada',student_paused:'Aluno pausado',student_deleted:'Cadastro excluído',expired:'Expirado',pending:'Pendente',reversed:'Estornado',sending:'Enviando à operadora',review:'Conferir no portal'};
+const unitPref = Number(localStorage.getItem('pista.unit')) || null;
+const token = new URLSearchParams(location.search).get('convite');
+const btn = (action,label,style='',symbol='') => `<button type="button" data-action="${action}" class="btn ${style}">${symbol ? icon(symbol) : ''}${label}</button>`;
+const providerTag = p => `<span class="provider ${p==='Wellhub'?'w':''}"><i></i>${esc(p)}</span>`;
+const avatar = (name,id) => `<span class="avatar t${id%4}">${esc((name||'?').split(/\s+/).filter((_,i,a)=>i===0||i===a.length-1).map(w=>w[0]).join('').toUpperCase())}</span>`;
+const labelDate = new Intl.DateTimeFormat('pt-BR',{weekday:'long',day:'numeric',month:'long',timeZone:'America/Sao_Paulo'});
+const dayFmt = new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo'});
+const timeFmt = new Intl.DateTimeFormat('pt-BR',{hour:'2-digit',minute:'2-digit',timeZone:'America/Sao_Paulo'});
+const pageHash={home:'',users:'#alunos',plans:'#planos',ranking:'#ranking',link:'#integracoes'};
+let state, unit = unitPref, page=Object.keys(pageHash).find(key=>pageHash[key]===location.hash)||'home', filter='all', search='', noticeTimer, version=0;
+async function api(path,body,params={}) {
+  const url = new URL('/api/'+path,location.origin);
+  for(const [key,value] of Object.entries(params))url.searchParams.set(key,value);
+  if (path==='invite') url.searchParams.set('token',token);
+  else if (unit) url.searchParams.set('unit',unit);
+  const response = await fetch(url,body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {});
+  const data = await response.json();
+  if (!response.ok) throw Object.assign(new Error(data.error || 'Não foi possível concluir.'),{status:response.status});
+  return data;
+}
+function notice(message) {
+  $('#notice').textContent=message;clearTimeout(noticeTimer);
+  noticeTimer=setTimeout(()=>$('#notice').textContent='',4500);
+}
+function dayVisits() {const today=dayFmt.format(Date.now());return state.visits.filter(v=>dayFmt.format(v.at)===today);}
+const isPending = v => !['confirmed','expired','reversed','student_deleted'].includes(v.status);
+function visitRow(v) {
+  const action=v.status==='registration' ? btn('register:'+v.id,'Vincular','small') : v.status==='presence' ? btn('presence:'+v.id,'Registrar presença','small') : reversalButton(v);
+  return `<tr><td><div class="person">${avatar(v.name,v.id)}${esc(v.name||v.member)}</div></td><td>${providerTag(v.provider)}${v.provider!=='Particular'?`<small class="visit-origin">${v.environment==='sandbox'?'Homologação':v.outcome?'Via API':'Simulação'}</small>`:''}</td><td class="time">${timeFmt.format(v.at)}</td><td><span class="badge ${v.status}">${icon(v.confirmed?'check':'clock')}${statusNames[v.status]}</span></td><td>${action}</td></tr>`;
+}
+function dashboard() {
+  const visits=dayVisits(), open=visits.filter(isPending);
+  const rows=filter==='pending'?open:visits;
+  const date=labelDate.format(new Date());
+  return `<div class="heading"><div><p class="date">${icon('calendar')}${esc(date[0].toUpperCase()+date.slice(1))}</p><h1>Painel de hoje</h1></div><div class="actions">${btn('pilot-shift','Roteiro do turno','small')}${btn('court','Registrar chegada','primary','plus')}</div></div>
+  <section class="metrics" aria-label="Resumo do dia">
+  <div class="metric hero"><div class="track"></div><div class="metric-label">${icon('check')}Check-ins confirmados</div><div><strong class="number">${visits.filter(v=>v.confirmed).length}</strong><small>de ${visits.length} entradas hoje</small></div></div>
+  <div class="metric"><div class="metric-label">${icon('clock')}Pendências</div><div><strong class="number">${open.length}</strong><small>Aguardando resolução</small></div></div>
+  <div class="metric"><div class="metric-label">${icon('link')}Conexões de produção</div><div><strong class="number">${state.connections.filter(c=>c.ready && !c.sandbox).length}<span style="font-size:1.1rem;color:#637267"> / 2</span></strong><small>Operadoras configuradas</small></div></div></section>
+  <section class="panel"><div class="panel-head"><div class="box-title"><h2>Entradas de hoje</h2><span class="count">${rows.length}</span></div><div class="tabs" aria-label="Filtrar entradas">${[['all','Todas'],['pending','Pendências']].map(([f,l])=>`<button data-filter="${f}" aria-pressed="${f===filter}" class="${f===filter?'active':''}">${l}</button>`).join('')}</div></div>
+  ${rows.length?`<div class="table-wrap"><table class="visits"><thead><tr><th>Aluno</th><th>Origem</th><th>Horário</th><th>Situação</th><th aria-label="Ações"></th></tr></thead><tbody>${rows.map(visitRow).join('')}</tbody></table></div>`:`<p class="empty">${filter==='pending'?'Nenhuma pendência hoje.':'Nenhuma entrada hoje.'}</p>`}</section>`;
+}
+const shiftTasks=[
+  ['plans','Professor · Planos e Pix','Crie um mensal e uma aula avulsa. Vincule cada plano a uma ficha fictícia e registre o Pix simulado.'],
+  ['arrivals','Recepção · Chegada à quadra','Registre as duas presenças particulares. Simule uma primeira visita e um retorno por operadora e localize a ficha em cada chegada.'],
+  ['closing','Equipe · Fechamento','Confira o saldo da aula avulsa e identifique as presenças particulares que entraram no ranking mensal.']
+];
+const shiftResults={alone:'Concluído sem ajuda',assisted:'Concluído com ajuda',blocked:'Não foi possível concluir'};
+async function openShift() {
+  const selectedUnit=unit;
+  const report=await api('pilot-shift');
+  if(unit!==selectedUnit)return;
+  function show(data) {
+    const count=data.observations.length;
+    const rows=shiftTasks.map(([id,title,description])=>{
+      const saved=data.observations.find(row=>row.task===id);
+      return `<li><strong>${title}</strong><p>${description}</p><small>${saved?shiftResults[saved.result]:'Aguardando observação'}</small>
+        ${saved?.note?`<p>${esc(saved.note)}</p>`:''}${data.day===data.today?`<button class="btn small" type="button" data-task="${id}">${saved?'Editar resultado':'Registrar resultado'}</button>`:''}</li>`;
+    }).join('');
+    const datePicker=data.days.length>1?`<label>Consultar turno<select id="shift-day">${data.days.map(day=>`<option ${day===data.day?'selected':''} value="${day}">${shortDate(day)}</option>`).join('')}</select></label>`:'';
+    modal('Roteiro do turno',`<p class="sub">${esc(state.unit.name)} · ${shortDate(data.day)} · ${count} de 3 atividades avaliadas</p>${datePicker}<ol class="shift-tasks">${rows}</ol>`);
+    const picker=dialog.querySelector('#shift-day');
+    if(picker)picker.onchange=async()=>{
+      picker.disabled=true;
+      try {const report=await api('pilot-shift',null,{day:picker.value});if(picker.isConnected && dialog.open)show(report);}
+      catch(err){picker.value=data.day;picker.disabled=false;notice(err.message);}
+    };
+    dialog.querySelectorAll('[data-task]').forEach(b=>{b.onclick=()=>{
+      const [id,title]=shiftTasks.find(([id])=>id===b.dataset.task);
+      const saved=data.observations.find(row=>row.task===id);
+      modal(title,form(`<fieldset class="roster"><legend>Como a equipe realizou a atividade?</legend>${Object.entries(shiftResults).map(([value,label])=>`<label class="check"><input type="radio" required name="result" value="${value}" ${saved?.result===value?'checked':''}>${label}</label>`).join('')}</fieldset>
+        <label>Observação da equipe (opcional)<textarea name="note" maxlength="500" rows="3" placeholder="Em qual passo surgiu uma dúvida?">${esc(saved?.note||'')}</textarea></label>`,'Salvar resultado'));
+      dialog.querySelector('form').onsubmit=submit(async fields=>{
+        const updated=await api('pilot-shift',{...fields,day:data.day,task:id,revision:saved?.revision??0});
+        show(updated);notice('Resultado do turno salvo.');
+      });
+    };});
+  }
+  show(report);
+}
+function studentOrigins(s) {
+  const origins=s.links.map(link=>link.provider);
+  if (s.plan || !origins.length) origins.push('Particular');
+  return origins;
+}
+function matchesStudent(s,query) {
+  return searchKey([s.name,...s.links.map(link=>link.member)].join(' ')).includes(searchKey(query));
+}
+function planSummary(s) {
+  if (!s.plan) return 'Sem plano particular';
+  if (s.kind==='monthly') return `${s.plan_name} · ${s.plan_active?'Renovação em':'Vencido em'} ${shortDate(s.ends)}`;
+  if (s.lessons===1) return `${s.plan_name} · ${s.remaining?'1 aula disponível':'Aula utilizada'}`;
+  return `${s.plan_name} · ${s.remaining} de ${s.lessons} aulas disponíveis`;
+}
+function studentRows() {
+  const rows=state.students.filter(s=>matchesStudent(s,search));
+  if (!rows.length) return '<p class="empty">Nenhum aluno encontrado.</p>';
+  return `<table class="student-table"><thead><tr><th>Aluno</th><th>Formas de acesso</th><th>Plano particular</th><th class="contact-col">WhatsApp</th></tr></thead><tbody>${rows.map(s=>`<tr>
+    <td><button type="button" data-action="profile:${s.id}" class="person student-name" aria-label="Abrir ficha de ${esc(s.name)}">${avatar(s.name,s.id)}<span>${esc(s.name)}</span></button>${s.status==='paused'?'<small class="badge paused">Pausado</small>':''}</td>
+    <td><div class="profile-tags">${studentOrigins(s).map(providerTag).join('')}</div></td>
+    <td>${s.plan?esc(planSummary(s)):'—'}</td><td class="contact-col">${s.whatsapp?whatsappLink(s,icon('whatsapp'),'student-contact'):`<span class="student-contact unavailable" role="img" aria-label="WhatsApp não informado" title="Adicione o WhatsApp na ficha do aluno">${icon('whatsapp')}</span>`}</td></tr>`).join('')}</tbody></table>`;
+}
+const rankMonthFormat=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit'});
+let rankMonth=rankMonthFormat.format(Date.now());
+function rankingPage() {
+  const rows=state.ranking[rankMonth]||[];
+  const total=rows.reduce((sum,row)=>sum+row.count,0);
+  const monthTitle=new Intl.DateTimeFormat('pt-BR',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(rankMonth+'-01T12:00:00Z'));
+  return `<div class="heading rank-heading"><div><h1>Ranking mensal</h1><p class="sub">Frequência nas aulas particulares de ${esc(state.unit.name)}.</p></div>
+    <label>Mês de referência<input id="rank-month" type="month" value="${esc(rankMonth)}" max="${rankMonthFormat.format(Date.now())}"></label></div>
+    <section class="panel"><div class="panel-head"><h2 class="month-title">${esc(monthTitle)}</h2><span class="sub">${total} ${total===1?'presença confirmada':'presenças confirmadas'}</span></div>
+    ${rows.length?`<table class="ranking-table"><thead><tr><th>Posição</th><th>Aluno</th><th>Presenças</th></tr></thead><tbody>${rows.map(r=>`<tr>
+      <td><span class="rank-place${r.position===1?' leader':''}">${r.position}º</span></td>
+      <td><button type="button" data-action="rank-detail:${r.student}" class="person student-name">${avatar(r.name,r.student)}<span>${esc(r.name)}</span></button></td>
+      <td>${r.count}</td></tr>`).join('')}</tbody></table>`:'<p class="empty">Nenhuma presença particular confirmada neste mês.</p>'}</section>`;
+}
+function reversalButton(visit) {
+  return visit.provider==='Particular' && visit.status==='confirmed' ? btn('reverse:'+visit.id,'Estornar','small') : '';
+}
+function rankDetail(id) {
+  const s=state.students.find(student=>student.id===id);
+  const visits=state.visits.filter(v=>v.student_id===id && v.provider==='Particular' &&
+    v.status==='confirmed' && rankMonthFormat.format(v.at)===rankMonth);
+  modal(esc(s?.name||'Aluno excluído'),`<section class="student-profile"><div><h3>Presenças particulares do mês</h3><ul class="visit-history">${visits.map(v=>
+    `<li><span>${dayFmt.format(v.at)} · ${timeFmt.format(v.at)}</span>${reversalButton(v)}</li>`).join('')}</ul></div>${s?btn('profile:'+id,'Abrir ficha do aluno','small'):''}</section>`);
+}
+function reverseDialog(id) {
+  const v=state.visits.find(visit=>visit.id===id);
+  modal('Estornar presença',form(`<p><strong>${esc(v.name)}</strong> · ${dayFmt.format(v.at)} às ${timeFmt.format(v.at)}</p>
+    <p class="sub">A visita sairá do ranking. Em pacotes por aula, o crédito volta ao pacote usado na entrada.</p>
+    <label>Motivo do estorno<input name="reason" required maxlength="200" placeholder="Ex. Presença lançada em duplicidade"></label>`,'Confirmar estorno'));
+  dialog.querySelector('form').onsubmit=submit(async data=>{
+    await mutate('reverse-presence',{id,reason:data.reason});
+    dialog.close();notice('Presença estornada.');
+  });
+}
+function displayPhone(number) {
+  if(!number)return '';
+  return ('+'+number).replace(/^\+55(\d{2})(\d{4,5})(\d{4})$/,'+55 ($1) $2-$3');
+}
+const whatsappLink=(s,label,style)=>`<a class="${style}" href="https://wa.me/${esc(s.whatsapp)}" aria-label="Conversar com ${esc(s.name)} no WhatsApp" target="_blank" rel="noopener noreferrer">${label}</a>`;
+const contactFields=(s={})=>`<label>Nome do aluno<input name="name" required maxlength="80" autocomplete="name" value="${esc(s.name||'')}"></label>
+  <label>WhatsApp (obrigatório)<input type="tel" inputmode="tel" name="whatsapp" autocomplete="tel" required maxlength="40" placeholder="(11) 99999-0000" value="${esc(displayPhone(s.whatsapp))}"></label>`;
+function studentProfile(s) {
+  const visits=state.visits.filter(v=>v.student_id===s.id);
+  const links=s.links.map(k=>`<li>${providerTag(k.provider)}<span>${esc(k.member)}</span></li>`).join('');
+  const history=visits.map(v=>`<li><span>${dayFmt.format(v.at)} · ${timeFmt.format(v.at)}<small>${esc(v.provider)}</small>${v.reversal_reason?`<small>Motivo: ${esc(v.reversal_reason)}</small>`:''}</span><span class="badge ${v.status}">${statusNames[v.status]}</span>${reversalButton(v)}</li>`).join('');
+  modal(esc(s.name),`<div class="student-profile"><section><h3>Contato</h3><p>${s.whatsapp?esc(displayPhone(s.whatsapp)):'WhatsApp não informado'}</p>
+    <div class="auth-links">${s.whatsapp?whatsappLink(s,'Conversar no WhatsApp','btn small primary'):''}${btn('edit-student:'+s.id,'Editar cadastro','small')}</div></section>
+    <section><h3>Plano particular</h3><p>${esc(planSummary(s))}</p>
+    ${s.status==='active' && !s.plan_active && state.role!=='desk' && state.plans.length?btn('student-plan:'+s.id,'Vincular plano','small','plans'):''}</section>
+    <section><h3>Operadoras vinculadas</h3>${links?`<ul>${links}</ul>`:'<p>Nenhuma operadora vinculada.</p>'}
+    ${s.status==='active' && s.links.length<2?btn('addlink:'+s.id,'Vincular operadora','small','link'):''}</section>
+    <section><h3>Histórico de entradas <span class="count">${visits.length}</span></h3>${history?`<ul class="visit-history">${history}</ul>`:'<p>Nenhuma entrada registrada.</p>'}</section>
+    <section><h3>Cadastro ${s.status==='paused'?'pausado':'ativo'}</h3>${state.role!=='desk'?`<div class="auth-links">${btn('pause-student:'+s.id,s.status==='paused'?'Reativar cadastro':'Pausar cadastro','small')}${btn('delete-student:'+s.id,'Excluir aluno','small danger')}</div>`:''}</section></div>`);
+}
+function studentAction(s,action) {
+  const removing=action==='delete-student',editing=action==='edit-student',paused=s.status==='paused';
+  const title=editing?'Editar cadastro':removing?'Excluir aluno':paused?'Reativar cadastro':'Pausar cadastro';
+  const explanation=removing?'O nome, o WhatsApp e os vínculos serão removidos. O histórico de aulas e pagamentos será preservado como “Aluno excluído”. Essa ação é definitiva.':
+    paused?'O aluno poderá voltar a registrar presenças.':'Novas presenças e vinculações de planos ficarão bloqueadas até a reativação. O saldo será preservado e a mensalidade seguirá sua validade.';
+  modal(title,form(editing?contactFields(s):`<p><strong>${esc(s.name)}</strong></p><p class="sub">${explanation}</p>`,editing?'Salvar alterações':title)+btn('profile:'+s.id,'Cancelar','court-secondary'));
+  dialog.querySelector('form').onsubmit=submit(async data=>{
+    const path=editing?'student-edit':removing?'student-delete':'student-pause';
+    let result;
+    try {result=await mutate(path,{...data,id:s.id,revision:s.revision,paused:!paused});}
+    catch(err){if(err.status===409 || err.status===404){await refresh(true);dialog.close();notice(err.message);return;}throw err;}
+    if(removing)dialog.close();else studentProfile(result.students.find(row=>row.id===s.id));
+    notice(editing?'Cadastro atualizado.':removing?'Aluno excluído.':paused?'Cadastro reativado.':'Cadastro pausado.');
+  });
+}
+function addOperator(s) {
+  const options=['TotalPass','Wellhub'].filter(provider=>!s.links.some(k=>k.provider===provider));
+  modal('Vincular operadora',form(`<p class="sub">Ficha de ${esc(s.name)} · Nº ${s.id}</p><label>Operadora<select name="provider">${options.map(p=>`<option>${p}</option>`).join('')}</select></label>
+    <label>Identificador na operadora<input name="member" required maxlength="80" autocomplete="off"></label>`,'Salvar vínculo'));
+  dialog.querySelector('form').onsubmit=submit(async data=>{
+    const result=await mutate('student-link',{...data,student:s.id});
+    studentProfile(result.students.find(student=>student.id===s.id));
+    notice('Operadora vinculada à ficha.');
+  });
+}
+function resolveRegistration(v) {
+  const eligible=state.students.filter(s=>s.status==='active' && !s.links.some(k=>k.provider===v.provider));
+  modal('Identificar aluno',`<p class="sub pending-key">${esc(v.provider)} · ${esc(v.member)}</p>`+
+    (eligible.length?form(`<label>Ficha existente<select name="student" required><option value="">Selecione o aluno</option>${eligible.map(s=>`<option value="${s.id}">${esc(s.name)} · Ficha ${s.id}</option>`).join('')}</select></label>`,'Vincular a esta ficha'):'<p class="sub">Nenhuma ficha disponível para este vínculo.</p>')+
+    (state.unit.enrollment?btn('newvisit:'+v.id,'Cadastrar novo aluno','court-secondary'):'<p class="sub">O cadastro de novos alunos está pausado.</p>'));
+  const f=dialog.querySelector('form');
+  if (f) f.onsubmit=submit(async data=>{
+    const result=await mutate('student-link',{student:Number(data.student),provider:v.provider,member:v.member});
+    const visit=result.visits.find(row=>row.id===v.id);
+    dialog.close();notice(`Ficha vinculada. Entrada: ${statusNames[visit.status]}.`);
+  });
+}
+function students() {
+  return `<div class="heading"><div><h1>Alunos</h1><p class="sub">${state.students.length} cadastros na unidade</p></div><div class="actions">${state.unit.enrollment?btn('new','Cadastrar aluno','primary','plus'):''}</div></div>
+  <section class="panel"><div class="panel-head"><h2>Alunos cadastrados</h2><input class="search" id="search" aria-label="Buscar aluno" placeholder="Nome ou identificador" value="${esc(search)}"></div><div class="table-wrap" id="student-rows">${studentRows()}</div><div class="enroll"><strong>Novos cadastros ${state.unit.enrollment?'abertos':'pausados'}</strong>${state.unit.enrollment?btn('invite','Link de convite','small','link'):''}${canAdmin()?btn('enrollment',state.unit.enrollment?'Pausar novos cadastros':'Abrir novos cadastros','small'):''}</div></section>`;
+}
+function connections() {
+  return `<div class="heading"><div><h1>Integrações</h1><p class="sub">Receba os check-ins e valide as chegadas à quadra.</p></div></div>
+    <div class="cards">${state.connections.map(c=>`<article class="card integration-card">${providerTag(c.provider)}
+    <h2>${c.ready?(c.sandbox?'Conectada em homologação':'Conexão configurada'):c.configured?'Pronta para configurar':'Aguardando credenciamento'}</h2>
+    <p class="sub">${c.provider==='TotalPass'?'Conecte a unidade com a chave gerada no portal TotalPass.':'Vincule a academia pelo Gym ID liberado pelo Wellhub.'}</p>
+    ${btn('setup:'+c.provider,c.ready?'Detalhes da conexão':'Ver ativação','primary')}
+    ${!c.ready?`<div class="plan-foot"><small>Simulação ${c.enabled?'ativa':'pausada'}</small>${canAdmin()?btn('connection:'+c.provider,c.enabled?'Pausar simulação':'Ativar simulação','small'):''}</div>`:''}</article>`).join('')}</div>`;
+}
+function setupDialog(provider) {
+  const c=state.connections.find(item=>item.provider===provider),tp=provider==='TotalPass';
+  const steps=tp?['O responsável pelo fithook solicita o credenciamento como sistema de gestão.','Após a liberação, o administrador seleciona o sistema pelo nome homologado no portal TotalPass e copia a chave da unidade.','O fithook autentica a unidade e cadastra o endereço que receberá os check-ins.']:
+    ['O responsável pelo fithook solicita a integração de controle de acesso ao Wellhub.','A equipe técnica configura o Gym ID da unidade, as credenciais e o endereço de recebimento de eventos.','O administrador habilita o recebimento e confere uma visita no ambiente disponibilizado.'];
+  const guide=tp?'https://ajuda.totalpass.com.br/hc/pt-br/articles/48920022036635':'https://wellhub.com/pt-br/partners/integrate-with-wellhub/';
+  let content=`<ol class="setup-steps">${steps.map(s=>`<li>${s}</li>`).join('')}</ol><a class="setup-guide" href="${guide}" target="_blank" rel="noopener noreferrer">Guia oficial da ${provider==='Wellhub'?'integração Wellhub':'TotalPass'} ↗</a>`;
+  if (c.ready) content+=`<p class="alert">${c.sandbox?'Ambiente de homologação. ':''}Acompanhe as entradas em Hoje e registre a presença do aluno na quadra.</p>`;
+  else if (state.role==='admin' && c.configured) content+=form(tp?'<label>Chave da unidade TotalPass<input type="password" name="placeKey" autocomplete="off" maxlength="256" required></label>':`<p>Ambiente de ${c.sandbox?'homologação':'produção'}.</p>`,'Conectar unidade');
+  else content+=`<p class="alert">${state.role==='demo'?'Na demonstração, use um identificador fictício para testar a chegada de um aluno.':state.role==='admin'?'Aguardando credenciais e configuração técnica para esta unidade.':'O administrador da unidade acompanha a ativação.'}</p>`;
+  if (state.role==='demo' && c.enabled) content+=btn('trial:'+provider,'Simular chegada','primary');
+  modal('Ativação · '+provider,content);
+  const f=dialog.querySelector('form');
+  if (f) f.onsubmit=submit(async data=>{await mutate('connect-operator',{provider,...data});dialog.close();notice('Conexão configurada.');});
+}
+const roleNames={demo:'Demonstração',admin:'Administrador',teacher:'Professor',desk:'Recepção'};
+const canAdmin=()=>['demo','admin'].includes(state.role);
+const money=cents=>(cents/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+const shortDate=iso=>iso.split('-').reverse().join('/');
+function plansPage() {
+  const manage=state.role!=='desk';
+  const cards=state.plans.map(p=>{
+    const monthly=p.kind==='monthly';
+    const subscribers=state.students.filter(s=>s.status==='active' && s.plan===p.id && s.plan_active).length;
+    return `<article class="card plan-card"><span class="plan-type">${icon(monthly?'calendar':'plans')}${monthly?'Mensal':'Por aula'}</span>
+      <h2>${esc(p.name)}</h2><p class="plan-price">${money(p.price_cents)}</p><p class="sub">${monthly?'Um mês de acesso':p.lessons===1?'Uma aula':p.lessons+' aulas por pacote'}</p>
+      <div class="plan-foot"><small>${subscribers} ${subscribers===1?'aluno ativo':'alunos ativos'}</small>${manage?btn('assign:'+p.id,'Vincular aluno','small'):''}</div></article>`;
+  }).join('');
+  return `<div class="heading"><div><h1>Planos</h1><p class="sub">Planos particulares de ${esc(state.unit.name)}.</p></div>${manage?btn('createplan','Criar plano','primary','plus'):''}</div>
+    ${cards?`<section class="cards plan-grid" aria-label="Planos da unidade">${cards}</section>`:'<div class="panel empty">Nenhum plano cadastrado nesta unidade.</div>'}`;
+}
+function planDialog() {
+  modal('Criar plano',form(`<label>Nome do plano<input name="name" required maxlength="80" placeholder="Ex. Futevôlei mensal"></label>
+    <label>Tipo de plano<select name="kind"><option value="monthly">Mensal</option><option value="classes">Por aula</option></select></label>
+    <label>Valor total (R$)<input name="price" inputmode="decimal" placeholder="Ex. 150,00" required></label>
+    <label class="lesson-field" hidden>Quantidade de aulas<input name="lessons" type="number" min="1" max="999" value="1"></label>
+    <p class="sub" id="plan-rule">Um mês de acesso a partir da vinculação.</p>`,'Salvar plano'));
+  const f=dialog.querySelector('form');
+  f.elements.kind.onchange=()=>{
+    const monthly=f.elements.kind.value==='monthly';
+    f.querySelector('.lesson-field').hidden=monthly;
+    f.elements.lessons.disabled=monthly;
+    f.elements.lessons.required=!monthly;
+    f.querySelector('#plan-rule').textContent=monthly?'Um mês de acesso a partir da vinculação.':'Cada presença particular consome uma aula do saldo.';
+  };
+  f.onsubmit=submit(async data=>{
+    const price=data.price.trim().replace(',','.');
+    if (!/^\d+(?:\.\d{1,2})?$/.test(price)) throw new Error('Informe o valor em reais, por exemplo 150,00.');
+    await mutate('plans',{name:data.name,kind:data.kind,price_cents:Math.round(Number(price)*100),lessons:Number(data.lessons)});
+    dialog.close();notice('Plano criado.');
+  });
+}
+function assignDialog(id,studentId) {
+  const plan=state.plans.find(p=>p.id===Number(id));
+  const student=state.students.find(s=>s.id===studentId);
+  const eligible=state.students.filter(s=>s.status==='active' && !s.plan_active);
+  if (!eligible.length) {
+    modal('Vincular aluno',`<p class="sub">Cadastre um aluno ou aguarde o término do plano atual para uma nova vinculação.</p>${state.unit.enrollment?btn('new','Cadastrar aluno','court-secondary'):''}`);return;
+  }
+  const event=crypto.randomUUID();
+  const fields=student?`<p><strong>${esc(student.name)}</strong></p>
+    <label>Plano particular<select name="plan" required><option value="">Selecione o plano</option>${state.plans.map(p=>`<option value="${p.id}">${esc(p.name)} · ${money(p.price_cents)}</option>`).join('')}</select></label>`:
+    `<p><strong>${esc(plan.name)}</strong> · ${money(plan.price_cents)}</p>
+    <label>Aluno<select name="student" required><option value="">Selecione o aluno</option>${eligible.map(s=>`<option value="${s.id}">${esc(s.name)} · ${studentOrigins(s).map(esc).join(' / ')}</option>`).join('')}</select></label>
+    `;
+  modal(student?'Vincular plano':'Vincular aluno',form(fields+'<label class="check"><input type="checkbox" name="paid" required>Confirmo o recebimento manual via Pix</label>','Ativar plano'));
+  dialog.querySelector('form').onsubmit=submit(async data=>{
+    const result=await mutate('assign-plan',{plan:plan?.id??data.plan,student:student?.id??data.student,paid:data.paid==='on',event});
+    if (student) studentProfile(result.students.find(s=>s.id===student.id));
+    else dialog.close();
+    notice('Plano vinculado e Pix registrado.');
+  });
+}
+function authDialog(mode,inviteCode='') {
+  const signup=mode==='signup', recover=mode==='recover',title=signup?'Criar conta':recover?'Recuperar acesso':'Entrar';
+  modal(title,form(`${signup?'<label>Seu nome<input name="name" required maxlength="80" autocomplete="name"></label>':''}
+    ${signup&&!inviteCode?'<label>Nome da unidade<input name="unitName" required maxlength="80"></label>':''}
+    <label>E-mail<input type="email" name="email" required maxlength="254" autocomplete="email"></label>
+    ${recover?'<label>Código de recuperação<input name="code" required></label>':''}
+    <label>${recover?'Nova senha':'Senha'}<input name="password" type="password" required ${mode==='login'?'autocomplete="current-password"':'minlength="10" autocomplete="new-password" placeholder="Pelo menos 10 caracteres"'} maxlength="128"></label>`,
+    title)+`<div class="auth-links">${mode!=='login'?btn('login','Entrar','small'):''}${!signup?btn('signup','Criar conta','small'):''}${mode==='login'?btn('recover','Recuperar acesso','small'):''}</div>`);
+  dialog.querySelector('form').onsubmit=submit(async data=>{
+    if(inviteCode&&!recover)data.code=inviteCode;
+    const result=await api('auth/'+mode,data);
+    unit=result.unit;localStorage.setItem('pista.unit',unit);page='plans';search='';filter='all';
+    if(inviteCode&&!recover)history.replaceState(null,'','/');
+    await refresh(true);
+    dialog.close();
+    if(result.recovery) modal('Guarde seu código de recuperação',`<p class="sub">Use este código para criar uma nova senha se perder o acesso à conta.</p><label class="recovery">Código de recuperação<input readonly value="${esc(result.recovery)}"></label>${btn('close','Concluir','primary')}`);
+    else notice('Conta conectada.');
+  });
+}
+function accountDialog() {
+  modal('Minha conta',`<p><strong>${esc(state.account.name)}</strong> · ${roleNames[state.role]}</p><p class="sub">${esc(state.unit.name)}</p><div class="auth-links">${state.role==='admin'?btn('team','Convidar equipe','primary'):''}${btn('logout','Sair da conta')}</div>`);
+}
+function teamDialog() {
+  modal('Convidar equipe',form('<label>Perfil<select name="role"><option value="teacher">Professor</option><option value="desk">Recepção</option></select></label>','Gerar convite'));
+  dialog.querySelector('form').onsubmit=submit(async data=>{
+    const result=await api('team-invite',data);
+    const url=new URL('/',location.origin);url.searchParams.set('equipe',result.code);
+    modal('Convite de equipe',`<p class="sub">Convite individual válido por 48 horas. ${location.protocol==='https:'?'Compartilhe com a pessoa convidada.':'Abra o link neste computador.'}</p><label class="recovery">Link de convite<input readonly value="${esc(url.href)}"></label>${btn('copy','Copiar link')}`);
+  });
+}
+function render() {
+  app.innerHTML=`<div class="layout"><aside class="rail">${brand}<nav class="nav" aria-label="Navegação principal">${Object.entries(pageNames).map(([key,label])=>`<button data-page="${key}" class="${page===key?'active':''}" ${page===key?'aria-current="page"':''}>${icon(key)}${label}</button>`).join('')}</nav><div class="railfoot"><span class="avatar">${icon('users')}</span><div>${esc(state.account?.name||'Recepção')}<small>${roleNames[state.role]}</small></div></div></aside>
+  <main class="main"><header class="top"><label class="unit">${icon('pin')}<select id="unit" aria-label="Selecionar unidade">${state.units.map(u=>`<option value="${u.id}" ${u.id===unit?'selected':''}>${esc(u.name)}</option>`).join('')}</select></label><div class="tools">${state.account?btn('account','Minha conta','small'):'<span class="demo"><i></i>Demonstração</span>'+btn('login','Entrar','small')}</div></header><div class="content">${page==='home'?dashboard():page==='users'?students():page==='plans'?plansPage():page==='ranking'?rankingPage():connections()}</div></main></div>`;
+}
+const selectProvider = (value,privateOption=false) => `<label>Operadora<select name="provider">${(privateOption?['Particular','TotalPass','Wellhub']:['TotalPass','Wellhub']).map(p=>`<option ${p===value?'selected':''}>${p}</option>`).join('')}</select></label>`;
+const studentFields = (v={}) => `${contactFields()}${selectProvider(v.provider||'Particular',true)}<label class="member-field" ${!v.provider?'hidden':''}>Identificador na operadora<input name="member" maxlength="80" ${!v.provider?'disabled':'required'} value="${esc(v.member||'')}" placeholder="Ex. DEMO-107"></label>`;
+function modal(title,content) {
+  formContent.innerHTML=`<div class="dialog-head"><h2 id="dlg-title">${title}</h2><button type="button" data-action="close" aria-label="Fechar" class="close">${icon('close')}</button></div>${content}`;
+  if (dialog.open) dialog.close();
+  dialog.setAttribute('aria-labelledby','dlg-title');dialog.showModal();
+}
+function form(inner,submit) {return `<form>${inner}<p class="error" role="alert"></p><button class="btn primary" type="submit">${submit}</button></form>`;}
+async function refresh(force=false) {
+  const ticket=++version;
+  let data;
+  try {data=await api('state');} catch(err) {
+    if(err.status!==401) throw err;
+    if(ticket!==version)return;
+    state=null;unit=null;localStorage.removeItem('pista.unit');
+    if(dialog.open)dialog.close();
+    app.innerHTML=`<main class="invite-page">${brand}<section class="card"><h1>Acesso da equipe</h1><p class="sub">Entre para abrir o painel da sua unidade.</p><div class="auth-links">${btn('login','Entrar','primary')}${btn('signup','Criar conta')}</div></section></main>`;
+    return;
+  }
+  if(ticket!==version)return;
+  const changed=JSON.stringify(state)!==JSON.stringify(data);
+  state=data;unit=data.unit.id;if(force||changed)render();
+}
+async function mutate(path,body) {
+  const ticket=++version,data=await api(path,body);
+  if(ticket===version){state=data;render();}
+  return data;
+}
+const searchKey = value => value.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR').trim();
+function openCourt() {
+  modal('Registrar chegada',form(`<label>Buscar aluno<input type="search" name="query" placeholder="Digite o nome" autocomplete="off" autofocus></label>
+    <fieldset class="roster"><legend>Alunos da unidade</legend><div class="roster-options"></div></fieldset>
+    <label class="source-field" hidden>Registrar por<select name="source"></select></label>
+    <p class="court-detail" aria-live="polite"></p>`, 'Confirmar presença') + btn('first-visit','Simular primeira visita','court-secondary'));
+  const f = dialog.querySelector('form'), options = f.querySelector('.roster-options');
+  const event = crypto.randomUUID();
+  const selected = () => state.students.find(s => s.id === Number(options.querySelector(':checked')?.value));
+  const source=f.elements.source;
+  const channel=()=>state.connections.find(c=>c.provider===source.value);
+  const pendingVisit=s=>state.visits.find(v=>v.student_id===s.id && v.provider===source.value && v.status==='presence' && (!channel()?.ready || v.outcome));
+  const usePrivate=()=>source.value==='Particular';
+  function selectSource(){
+    const s=selected(), origins=s?studentOrigins(s):[];
+    source.innerHTML=origins.map(p=>`<option>${p}</option>`).join('');
+    f.querySelector('.source-field').hidden=origins.length<2;
+    detail();
+  }
+  function detail() {
+    const s = selected();
+    const active = s && (usePrivate() ? s.plan_active : channel()?.ready ? !!pendingVisit(s) : channel()?.enabled);
+    f.querySelector('button[type=submit]').disabled = !active;
+    let message = 'Escolha um aluno para registrar a chegada.';
+    if (!options.childElementCount) message = 'Nenhum aluno encontrado. Você pode simular uma primeira visita.';
+    if (s && usePrivate() && !s.plan) message='Vincule um plano particular na aba Planos.';
+    else if (s && usePrivate() && s.kind==='monthly') message=`${s.plan_name} · ${s.plan_active?'Mensal ativo':'Mensal vencido'}. Renovação em ${shortDate(s.ends)}.`;
+    else if (s && usePrivate()) {
+      const price = (s.price_cents/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+      message = `${s.plan_name} · ${price} via Pix${state.role==='demo'?' (simulado)':''}. Saldo: ${s.remaining}.`;
+      if (active) message += ` Após confirmar: ${s.remaining-1}.`;
+    } else if (s) {
+      if (channel()?.ready) message=active?'Check-in recebido da operadora. Registre a presença para enviar a validação.':'Aguardando o check-in do aluno no aplicativo da operadora.';
+      else message = !active ? 'A simulação desta operadora está pausada em Integrações.' : pendingVisit(s) ? 'O check-in simulado já chegou. Confirme a presença na quadra.' : 'Será criado um check-in de demonstração com presença na quadra.';
+    }
+    f.querySelector('.court-detail').textContent = message;
+  }
+  function choices() {
+    const query = searchKey(f.elements.query.value);
+    const matches = state.students.filter(s=>s.status==='active' && matchesStudent(s,query));
+    options.innerHTML = matches.map(s => `<label class="roster-person">${avatar(s.name,s.id)}
+      <span>${esc(s.name)}<small>${studentOrigins(s).map(esc).join(' · ')}</small></span><input type="radio" name="student" value="${s.id}" required ${matches.length===1?'checked':''}></label>`).join('');
+    selectSource();
+  }
+  source.onchange=detail; f.elements.query.oninput=choices; options.onchange=selectSource; choices();
+  f.onsubmit = submit(async () => {
+    const s = selected();
+    if (!s) return;
+    const pending = !usePrivate() && pendingVisit(s);
+    let result;
+    if (usePrivate()) result = await mutate('private-presence',{student:s.id,event});
+    else if (pending) result = await mutate('presence',{id:pending.id});
+    else {
+      const link=s.links.find(k=>k.provider===source.value);
+      result=await mutate('simulate',{...link,presence:true,event});
+    }
+    const visit = result.visits.find(v => pending ? v.id===pending.id : v.event===event);
+    const balance = result.students.find(student=>student.id===s.id)?.remaining;
+    dialog.close();
+    notice(visit?.confirmed ? `Presença de ${s.name} confirmada.${usePrivate() && s.lessons ? ' Saldo: '+balance+' aula(s).' : ''}` : `Situação: ${statusNames[visit?.status]||'pendente'}.`);
+  });
+}
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('button'); if (!b)return;
+  if (b.dataset.page){page=b.dataset.page;search='';history.replaceState(null,'',location.pathname+location.search+pageHash[page]);render();return;}
+  if (b.dataset.filter){filter=b.dataset.filter;render();return;}
+  const [action,arg]=(b.dataset.action||'').split(':');
+  if(!action)return;
+  try{
+    if(['login','signup','recover'].includes(action)){authDialog(action,new URLSearchParams(location.search).get('equipe')||'');return;}
+    if(action==='account'){accountDialog();return;}
+    if(action==='team'){teamDialog();return;}
+    if(action==='setup'){setupDialog(arg);return;}
+    if(action==='acceptteam'){
+      const result=await api('auth/join',{code:new URLSearchParams(location.search).get('equipe')});
+      unit=result.unit;localStorage.setItem('pista.unit',unit);history.replaceState(null,'','/');await refresh(true);dialog.close();return;
+    }
+    if(action==='logout'){await api('auth/logout',{});unit=null;localStorage.removeItem('pista.unit');page='home';await refresh(true);dialog.close();return;}
+    if(action==='createplan'){planDialog();return;}
+    if(action==='assign'){assignDialog(arg);return;}
+    if(action==='student-plan'){assignDialog(null,Number(arg));return;}
+    if(action==='close'){dialog.close();return;}
+    if(action==='rank-detail'){rankDetail(Number(arg));return;}
+    if(action==='reverse'){reverseDialog(Number(arg));return;}
+    if(action==='profile'){studentProfile(state.students.find(s=>s.id===Number(arg)));return;}
+    if(['edit-student','pause-student','delete-student'].includes(action)){studentAction(state.students.find(s=>s.id===Number(arg)),action);return;}
+    if(action==='addlink'){addOperator(state.students.find(s=>s.id===Number(arg)));return;}
+    if(action==='register'){resolveRegistration(state.visits.find(v=>v.id===Number(arg)));return;}
+    if(action==='court'){openCourt();return;}
+    if(action==='pilot-shift'){await openShift();return;}
+    if(action==='first-visit'){dialog.close();}
+    if(action==='invite'){
+      const url=new URL('/',location.origin);url.searchParams.set('convite',state.unit.invite);
+      modal('Convite da unidade',`<form><p class="sub">${location.protocol==='https:'?'Envie este link para o aluno se cadastrar em':'Abra este link neste computador para testar o cadastro de'} ${esc(state.unit.name)}.</p><label>Link de cadastro<input readonly value="${esc(url.href)}"></label>${btn('copy','Copiar link','primary')}</form>`);return;
+    }
+    if(action==='copy'){const input=dialog.querySelector('input');input.select();await navigator.clipboard.writeText(input.value);notice('Link copiado.');return;}
+    if(action==='simulate'||action==='first-visit'||action==='trial'){
+      const eventId=crypto.randomUUID();
+      modal('Simular entrada',form(`${selectProvider('TotalPass')}<label>Identificador na operadora<input name="member" maxlength="80" required list="members" placeholder="Selecione ou digite um novo ID"></label><datalist id="members"></datalist><label class="check"><input type="checkbox" name="presence" checked>Presença registrada na unidade</label>`,'Simular check-in'));
+      const f=dialog.querySelector('form');
+      const activeStudents=state.students.filter(s=>s.status==='active');
+      const members=()=>{f.querySelector('datalist').innerHTML=activeStudents.flatMap(s=>s.links.filter(link=>link.provider===f.provider.value).map(link=>`<option value="${esc(link.member)}">${esc(s.name)}</option>`)).join('');};
+      for (const option of [...f.provider.options]) if (state.connections.find(c=>c.provider===option.value)?.ready) option.remove();
+      if (!f.provider.options.length){dialog.close();notice('As duas operadoras estão conectadas. Aguarde o check-in no aplicativo.');return;}
+      if (action==='trial'){
+        f.provider.value=arg;f.presence.checked=false;
+        f.member.value=activeStudents.flatMap(s=>s.links).find(link=>link.provider===arg)?.member || 'PILOTO-001';
+      }
+      f.provider.onchange=()=>{f.member.value='';members();};members();
+      f.onsubmit=submit(async data=>{await mutate('simulate',{...data,event:eventId,presence:f.presence.checked});dialog.close();if(action==='trial'){page='home';history.replaceState(null,'',location.pathname+location.search);render();}notice('Entrada simulada registrada.');});return;
+    }
+    if(action==='new'||action==='newvisit'){
+      const v=state.visits.find(v=>v.id===Number(arg));
+      modal('Cadastrar aluno',form(studentFields(v),'Salvar cadastro'));
+      const f=dialog.querySelector('form'); if(v){f.provider.disabled=true;f.member.readOnly=true;}
+      f.onsubmit=submit(async data=>{await mutate('students',{...data,provider:f.provider.value});dialog.close();notice('Aluno cadastrado.');});return;
+    }
+    b.disabled=true;
+    if(action==='presence'){const result=await mutate('presence',{id:Number(arg)});const visit=result.visits.find(v=>v.id===Number(arg));notice(visit?.outcome?'Operadora · '+statusNames[visit.status]:'Presença simulada registrada.');}
+    if(action==='enrollment')await mutate('enrollment',{enabled:!state.unit.enrollment});
+    if(action==='connection')await mutate('connection',{provider:arg,enabled:!state.connections.find(c=>c.provider===arg).enabled});
+  }catch(err){b.disabled=false;notice(err.message);}
+});
+function submit(callback){
+  return async e=>{
+    e.preventDefault();const f=e.currentTarget,button=f.querySelector('[type=submit]'),err=f.querySelector('.error');
+    button.disabled=true;err.textContent='';
+    try{await callback(Object.fromEntries(new FormData(f)));}catch(ex){err.textContent=ex.message;}finally{button.disabled=false;}
+  };
+}
+document.addEventListener('beforeinput',e=>{
+  const input=e.target;
+  if(input.name!=='whatsapp' || input.selectionStart!==input.selectionEnd)return;
+  const cursor=input.selectionStart, value=input.value;
+  if(e.inputType==='deleteContentForward'){
+    let end=cursor;
+    while(end<value.length && /[() -]/.test(value[end]))end++;
+    if(end>cursor)input.setSelectionRange(cursor,Math.min(end+1,value.length));
+  } else if(e.inputType==='deleteContentBackward'){
+    let start=cursor;
+    while(start>0 && /[() -]/.test(value[start-1]))start--;
+    if(start<cursor)input.setSelectionRange(Math.max(start-1,0),cursor);
+  }
+});
+document.addEventListener('input',e=>{
+  const input=e.target;
+  if(input.id==='search'){search=input.value;$('#student-rows').innerHTML=studentRows();return;}
+  if(input.name!=='whatsapp')return;
+  const raw=input.value, formatted=maskWhatsApp(raw), cursor=input.selectionStart??raw.length;
+  if(formatted!==raw){
+    const digitsBefore=raw.slice(0,cursor).replace(/\D/g,'').length;
+    input.value=formatted;
+    let pos=0,seen=0;
+    while(pos<formatted.length && seen<digitsBefore)if(/\d/.test(formatted[pos++]))seen++;
+    if(cursor===raw.length)pos=formatted.length;
+    input.setSelectionRange(pos,pos);
+  }
+  input.setCustomValidity(input.value && !whatsappDigits(input.value)?'Informe o número com DDD ou use + e o código do país.':'');
+});
+document.addEventListener('change',async e=>{if(e.target.name==='provider' && e.target.form?.querySelector('.member-field')){
+    const label=e.target.form.querySelector('.member-field'), input=label.querySelector('input');
+    label.hidden=e.target.value==='Particular';input.disabled=label.hidden;input.required=!label.hidden;
+  }
+  if(e.target.id==='rank-month'){
+    if(e.target.value && e.target.validity.valid){rankMonth=e.target.value;render();}
+    return;
+  }
+  if(e.target.id==='unit'){
+  const previous=unit;unit=Number(e.target.value);filter='all';search='';
+  app.inert=true;
+  try{await refresh(true);localStorage.setItem('pista.unit',unit);}catch(err){unit=previous;render();notice(err.message);}finally{app.inert=false;}
+}});
+async function init(){
+  if(token){
+    const info=await api('invite');
+    app.innerHTML=`<main class="invite-page">${brand}<div class="card"><p class="date">Cadastro de aluno</p><h2>${esc(info.name)}</h2>${info.enrollment?form(studentFields(),'Concluir cadastro'):'<p>O cadastro está pausado nesta unidade.</p>'}</div></main>`;
+    if(info.enrollment)app.querySelector('form').onsubmit=submit(async data=>{await api('invite',data);app.querySelector('form').outerHTML='<p>Cadastro concluído. A equipe já pode localizar sua ficha.</p>';});return;
+  }
+  try{await refresh(true);}catch(err){if(!unit)throw err;unit=null;await refresh(true);}
+  const invitation=new URLSearchParams(location.search).get('equipe');
+  if(state && location.hash==='#turno' && !invitation)await openShift();
+  if(invitation){
+    if(state?.account) modal('Participar da unidade',btn('acceptteam','Aceitar convite','primary'));
+    else authDialog('signup',invitation);
+  }
+  setInterval(()=>{if(state && !document.hidden && !dialog.open && !app.inert && ['home','ranking'].includes(page) && !app.contains(document.activeElement))refresh(true).catch(()=>notice('Sem conexão com o painel.'));},15000);
+}
+init().catch(err=>{app.innerHTML=`<p class="loading" role="alert">${esc(err.message)} <a href="/">Voltar ao painel</a></p>`;});

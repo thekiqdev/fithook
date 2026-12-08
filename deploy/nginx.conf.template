@@ -1,0 +1,17 @@
+server {
+    listen 8080;
+    server_name _;
+    root /usr/share/nginx/html;
+    index index.html;
+    add_header Referrer-Policy no-referrer always;
+    add_header X-Content-Type-Options nosniff always;
+
+    location ~ ^/(api|hooks)/ {
+        proxy_pass http://${FITHOOK_BACKEND};
+        proxy_set_header Host $http_host;
+    }
+
+    location / {
+        try_files $uri $uri/ =404;
+    }
+}
