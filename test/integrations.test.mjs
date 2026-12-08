@@ -34,6 +34,7 @@ test('TotalPass autentica, recupera cadastro interrompido, deduplica eventos e c
       return Response.json({webhooks:registered?[{webhook_url:registered,webhook_type:'CHECKIN'}]:[]});
     }
     if (url.endsWith('/create')) {
+      if (registered) return new Response(JSON.stringify({error:'exists'}),{status:400});
       registered=body.webhook_url; creates++;
       throw new Error('Conexão interrompida após o cadastro');
     }

@@ -4,15 +4,28 @@ import https from 'node:https';
 const total = 'https://gym-service-api.totalpass.com';
 const digest = value => createHash('sha256').update(value).digest('hex');
 
+function withDeadline(promise, ms) {
+  return new Promise((resolve,rejectPromise) => {
+    const timer=setTimeout(() => rejectPromise(Object.assign(new Error('Timeout'),{name:'TimeoutError'})), ms);
+    promise.then(value => { clearTimeout(timer); resolve(value); }, err => { clearTimeout(timer); rejectPromise(err); });
+  });
+}
+
 function httpsRequest(url, options={}) {
   return new Promise((resolve,rejectPromise) => {
     const target=new URL(url);
     const method=options.method || 'GET';
-    const headers={...(options.headers||{})};
+    const headers={Connection:'close',...(options.headers||{})};
     const body=options.body;
     if (body!=null && headers['Content-Length']==null && headers['content-length']==null) {
       headers['Content-Length']=Buffer.byteLength(body);
     }
+    let settled=false;
+    const finish=(fn,value) => {
+      if (settled) return;
+      settled=true;
+      fn(value);
+    };
     const req=https.request({
       protocol:'https:',
       hostname:target.hostname,
@@ -20,20 +33,24 @@ function httpsRequest(url, options={}) {
       path:target.pathname+target.search,
       method,
       headers,
-      timeout:8000,
+      timeout:4000,
       family:4,
       servername:target.hostname
     }, res => {
       const chunks=[];
+      res.setTimeout(4000, () => {
+        req.destroy();
+        finish(rejectPromise,Object.assign(new Error('Timeout'),{name:'TimeoutError'}));
+      });
       res.on('data', chunk => chunks.push(chunk));
-      res.on('end', () => resolve(new Response(Buffer.concat(chunks),{status:res.statusCode||0,headers:res.headers})));
+      res.on('end', () => finish(resolve,new Response(Buffer.concat(chunks),{status:res.statusCode||0,headers:res.headers})));
     });
     const abort=err => {
       req.destroy();
-      rejectPromise(err);
+      finish(rejectPromise,err);
     };
     req.on('timeout', () => abort(Object.assign(new Error('Timeout'),{name:'TimeoutError'})));
-    req.on('error', abort);
+    req.on('error', err => abort(err));
     if (options.signal) {
       if (options.signal.aborted) return abort(Object.assign(new Error('Aborted'),{name:'AbortError'}));
       options.signal.addEventListener('abort', () => abort(Object.assign(new Error('Aborted'),{name:'AbortError'})),{once:true});
@@ -117,15 +134,16 @@ export function setupIntegrations({db,one,run,reject,transaction}, env=process.e
       run('INSERT OR IGNORE INTO operator_bindings(unit,provider,identity) VALUES(?,?,?)',unit,provider,identity);
       if (provider==='TotalPass') {
         const url=origin+tpPath(unit), headers={Authorization:'Bearer '+token};
-        console.info('TotalPass connect: consultando webhooks',unit);
-        const listing=await remote(total+'/partner/webhook/get',null,headers);
-        const payload=listing.status===200 ? await readJson(listing) : null;
-        const list=Array.isArray(payload?.webhooks) ? payload.webhooks : null;
-        if (!list) reject(502,'A consulta de webhooks falhou. Tente conectar novamente.');
-        if (!list.some(h=>h.webhook_type==='CHECKIN' && h.webhook_url===url)) {
-          console.info('TotalPass connect: cadastrando webhook',unit);
-          const created=await remote(total+'/partner/webhook/create',{webhook_url:url,webhook_type:'CHECKIN'},headers);
-          if (created.status!==201) reject(502,'A TotalPass não confirmou o cadastro do webhook. Confira se PISTA_WEBHOOK_ORIGIN é a URL HTTPS pública.');
+        console.info('TotalPass connect: cadastrando webhook',unit);
+        const created=await remote(total+'/partner/webhook/create',{webhook_url:url,webhook_type:'CHECKIN'},headers);
+        if (created.status!==201) {
+          console.info('TotalPass connect: conferindo webhooks existentes',unit,created.status);
+          const listing=await remote(total+'/partner/webhook/get',null,headers);
+          const payload=listing.status===200 ? await readJson(listing) : null;
+          const list=Array.isArray(payload?.webhooks) ? payload.webhooks : null;
+          if (!list?.some(h=>h.webhook_type==='CHECKIN' && h.webhook_url===url)) {
+            reject(502,'A TotalPass não confirmou o cadastro do webhook. Confira se PISTA_WEBHOOK_ORIGIN é a URL HTTPS pública.');
+          }
         }
       }
       run('UPDATE operator_bindings SET ready=1 WHERE unit=? AND provider=?',unit,provider);
@@ -138,9 +156,11 @@ export function setupIntegrations({db,one,run,reject,transaction}, env=process.e
     } finally {inProgress.delete(lock);}
   }
   async function remote(url,body,headers={}) {
+    const method=body===null?'GET':'POST';
+    const reqHeaders=body===null?{...headers}:{'Content-Type':'application/json',...headers};
     try {
-      return await request(url,{method:body===null?'GET':'POST',redirect:'error',signal:AbortSignal.timeout(8000),
-        headers:{'Content-Type':'application/json',...headers},body:body===null?undefined:JSON.stringify(body)});
+      return await withDeadline(request(url,{method,redirect:'error',signal:AbortSignal.timeout(4000),
+        headers:reqHeaders,body:body===null?undefined:JSON.stringify(body)}),4500);
     } catch(err) {
       if (err.status) throw err;
       console.error('Falha na chamada remota',url,err.name,err.message);
