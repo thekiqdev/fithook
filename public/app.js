@@ -39,7 +39,12 @@ async function api(path,body,params={}) {
   const text = await response.text();
   let data;
   try {data=text?JSON.parse(text):{};}
-  catch {throw Object.assign(new Error('Não foi possível concluir. Tente novamente em instantes.'),{status:response.status||502});}
+  catch {
+    const gateway=response.status===502||response.status===504;
+    throw Object.assign(new Error(gateway
+      ? 'O servidor não concluiu a conexão com a TotalPass. Confira a chave do parceiro no Easypanel e tente novamente.'
+      : 'Não foi possível concluir. Tente novamente em instantes.'),{status:response.status||502});
+  }
   if (!response.ok) throw Object.assign(new Error(data.error || 'Não foi possível concluir.'),{status:response.status});
   return data;
 }

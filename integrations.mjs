@@ -21,15 +21,17 @@ export function setupIntegrations({db,one,run,reject,transaction}, env=process.e
   const wellUnits=JSON.parse(env.PISTA_WELLHUB_UNITS || '{}');
   const sandbox=env.PISTA_WELLHUB_ENV !== 'production';
   const origin=env.PISTA_WEBHOOK_ORIGIN || '';
+  const partnerKey=env.PISTA_TOTALPASS_PARTNER_KEY?.trim() || '';
+  const webhookSecret=env.PISTA_WEBHOOK_SECRET?.trim() || '';
   if (origin && (new URL(origin).protocol!=='https:' || new URL(origin).origin !== origin)) {
     throw new Error('PISTA_WEBHOOK_ORIGIN deve conter apenas a origem HTTPS pública.');
   }
-  const tpPath=unit=>'/hooks/totalpass/'+unit+'/'+createHmac('sha256',env.PISTA_WEBHOOK_SECRET).update(String(unit)).digest('hex');
+  const tpPath=unit=>'/hooks/totalpass/'+unit+'/'+createHmac('sha256',webhookSecret).update(String(unit)).digest('hex');
   const binding=(unit,provider)=>one('SELECT * FROM operator_bindings WHERE unit=? AND provider=?',unit,provider);
   const totalPassPending=[];
   if (!origin) totalPassPending.push('PISTA_WEBHOOK_ORIGIN');
-  if (!env.PISTA_TOTALPASS_PARTNER_KEY?.trim()) totalPassPending.push('PISTA_TOTALPASS_PARTNER_KEY');
-  if (!(env.PISTA_WEBHOOK_SECRET?.trim().length>=32)) totalPassPending.push('PISTA_WEBHOOK_SECRET');
+  if (!partnerKey) totalPassPending.push('PISTA_TOTALPASS_PARTNER_KEY');
+  if (webhookSecret.length<32) totalPassPending.push('PISTA_WEBHOOK_SECRET');
   function info(unit,provider,admin=false) {
     const row=binding(unit,provider);
     const configured=provider==='TotalPass'
@@ -42,6 +44,12 @@ export function setupIntegrations({db,one,run,reject,transaction}, env=process.e
   }
   const wellIdentity=unit=>(sandbox?'sandbox:':'production:')+wellUnits[unit];
   const inProgress=new Set();
+  async function readJson(response) {
+    const text=await response.text();
+    if (!text) return {};
+    try {return JSON.parse(text);}
+    catch {return null;}
+  }
   async function connect(unit,provider,key) {
     if (!info(unit,provider).configured) reject(409,'Aguardando configuração da operadora pelo responsável técnico.');
     if (info(unit,provider).ready) return;
@@ -53,10 +61,11 @@ export function setupIntegrations({db,one,run,reject,transaction}, env=process.e
       if (provider==='TotalPass') {
         if (typeof key!=='string' || !key.trim() || key.length>256) reject(400,'Informe a chave da unidade.');
         key=key.trim();
-        const auth=await remote(total+'/partner/auth',{partner_api_key:env.PISTA_TOTALPASS_PARTNER_KEY,place_api_key:key});
+        const auth=await remote(total+'/partner/auth',{partner_api_key:partnerKey,place_api_key:key});
+        const data=await readJson(auth);
+        if (auth.status===401) reject(502,'Chave da unidade ou chave do parceiro inválida. Confira no portal TotalPass.');
         if (auth.status!==201) reject(502,'A TotalPass não autenticou a unidade. Confira a chave no portal.');
-        const data=await auth.json();
-        if (data.place?.placeApiKey!==key || typeof data.token!=='string' || !data.token) reject(502,'Resposta de autenticação inesperada da TotalPass.');
+        if (!data || data.place?.placeApiKey!==key || typeof data.token!=='string' || !data.token) reject(502,'Resposta de autenticação inesperada da TotalPass.');
         identity=digest(key);
         token=data.token;
       } else identity=wellIdentity(unit);
@@ -68,22 +77,31 @@ export function setupIntegrations({db,one,run,reject,transaction}, env=process.e
       if (provider==='TotalPass') {
         const url=origin+tpPath(unit), headers={Authorization:'Bearer '+token};
         const listing=await remote(total+'/partner/webhook/get',null,headers);
-        const list=listing.status===200 ? (await listing.json()).webhooks : null;
-        if (!Array.isArray(list)) reject(502,'A consulta de webhooks falhou. Tente conectar novamente.');
+        const payload=listing.status===200 ? await readJson(listing) : null;
+        const list=Array.isArray(payload?.webhooks) ? payload.webhooks : null;
+        if (!list) reject(502,'A consulta de webhooks falhou. Tente conectar novamente.');
         if (!list.some(h=>h.webhook_type==='CHECKIN' && h.webhook_url===url)) {
           const created=await remote(total+'/partner/webhook/create',{webhook_url:url,webhook_type:'CHECKIN'},headers);
-          if (created.status!==201) reject(502,'A TotalPass não confirmou o cadastro do webhook.');
+          if (created.status!==201) reject(502,'A TotalPass não confirmou o cadastro do webhook. Confira se PISTA_WEBHOOK_ORIGIN é a URL HTTPS pública.');
         }
       }
       run('UPDATE operator_bindings SET ready=1 WHERE unit=? AND provider=?',unit,provider);
     } catch(err) {
       if (err.status) throw err;
+      console.error('Falha ao conectar operadora',provider,unit,err);
+      if (err.name==='TimeoutError' || err.name==='AbortError') reject(502,'A TotalPass demorou para responder. Tente novamente.');
       reject(502,'Não foi possível concluir a conexão com a operadora. Tente novamente.');
     } finally {inProgress.delete(lock);}
   }
-  function remote(url,body,headers={}) {
-    return request(url,{method:body===null?'GET':'POST',redirect:'error',signal:AbortSignal.timeout(8000),
-      headers:{'Content-Type':'application/json',...headers},body:body===null?undefined:JSON.stringify(body)});
+  async function remote(url,body,headers={}) {
+    try {
+      return await request(url,{method:body===null?'GET':'POST',redirect:'error',signal:AbortSignal.timeout(12000),
+        headers:{'Content-Type':'application/json',...headers},body:body===null?undefined:JSON.stringify(body)});
+    } catch(err) {
+      console.error('Falha na chamada remota',url,err.name,err.message);
+      if (err.name==='TimeoutError' || err.name==='AbortError') reject(502,'A TotalPass demorou para responder. Tente novamente.');
+      reject(502,'Não foi possível alcançar a API da TotalPass a partir do servidor.');
+    }
   }
   function receive(path,raw,signature) {
     let provider, unit, member, at, expires, endpoint=null, key;
@@ -106,7 +124,7 @@ export function setupIntegrations({db,one,run,reject,transaction}, env=process.e
     } else {
       provider='TotalPass';
       const match=/^\/hooks\/totalpass\/(\d+)\/([0-9a-f]{64})$/.exec(path);
-      if (!match || !env.PISTA_WEBHOOK_SECRET || !timingSafeEqual(Buffer.from(path),Buffer.from(tpPath(match[1])))) reject(403,'Endereço inválido.');
+      if (!match || !webhookSecret || !timingSafeEqual(Buffer.from(path),Buffer.from(tpPath(match[1])))) reject(403,'Endereço inválido.');
       unit=Number(match[1]);
       if (data?.type!=='CHECK_IN_CREATED' || typeof data.user?.code!=='string' || !/^[\w-]{1,80}$/.test(data.user.code)) invalid();
       member=data.user.code.toUpperCase();

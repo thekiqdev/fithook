@@ -3,12 +3,15 @@ import { setupPlans } from './plans.mjs';
 import { setupIntegrations } from './integrations.mjs';
 import { monthlyRanking } from './ranking.mjs';
 import { whatsappDigits } from './public/whatsapp.js';
+import dns from 'node:dns';
 import http from 'node:http';
 import https from 'node:https';
 import { openDatabase, migrateDatabase, providers } from './database.mjs';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+
+dns.setDefaultResultOrder('ipv4first');
 
 const publicOrigin=process.env.PISTA_PUBLIC_ORIGIN;
 const proxyMode = process.env.FITHOOK_HTTPS_PROXY === '1';
@@ -144,7 +147,12 @@ async function readBody(req) {
 }
 const files = {'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/whatsapp.js':['whatsapp.js','text/javascript'],'/style.css':['style.css','text/css']};
 async function handle(req,res) {
-  const json = (status, data) => {res.writeHead(status, {'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'}); res.end(JSON.stringify(data));};
+  const json = (status, data) => {
+    const body=JSON.stringify(data);
+    if (res.headersSent) return;
+    res.writeHead(status, {'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
+    res.end(body);
+  };
   try {
     const base = publicOrigin || 'http://' + req.headers.host;
     const url = new URL(req.url,base);
