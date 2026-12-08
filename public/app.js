@@ -36,10 +36,16 @@ async function api(path,body,params={}) {
   if (path==='invite') url.searchParams.set('token',token);
   else if (unit) url.searchParams.set('unit',unit);
   const response = await fetch(url,body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {});
-  const data = await response.json();
+  const text = await response.text();
+  let data;
+  try {data=text?JSON.parse(text):{};}
+  catch {throw Object.assign(new Error('Não foi possível concluir. Tente novamente em instantes.'),{status:response.status||502});}
   if (!response.ok) throw Object.assign(new Error(data.error || 'Não foi possível concluir.'),{status:response.status});
   return data;
 }
+const friendlyError = message => /Unexpected token|not valid JSON|Failed to fetch|NetworkError|Load failed/i.test(message||'')
+  ? 'Não foi possível concluir a conexão. Confira a chave e tente novamente.'
+  : message;
 function notice(message) {
   $('#notice').textContent=message;clearTimeout(noticeTimer);
   noticeTimer=setTimeout(()=>$('#notice').textContent='',4500);
@@ -222,19 +228,29 @@ function connections() {
     <div class="cards">${state.connections.map(c=>`<article class="card integration-card">${providerTag(c.provider)}
     <h2>${c.ready?(c.sandbox?'Conectada em homologação':'Conexão configurada'):c.configured?'Pronta para configurar':c.provider==='TotalPass' && state.role==='admin'?'Configuração do servidor pendente':'Aguardando credenciamento'}</h2>
     <p class="sub">${c.provider==='TotalPass'?'Conecte a unidade com a chave gerada no portal TotalPass.':'Vincule a academia pelo Gym ID liberado pelo Wellhub.'}</p>
-    ${btn('setup:'+c.provider,c.ready?'Detalhes da conexão':'Ver ativação','primary')}
+    ${btn('setup:'+c.provider,c.ready?'Detalhes da conexão':'Conectar','primary')}
     ${!c.ready?`<div class="plan-foot"><small>Simulação ${c.enabled?'ativa':'pausada'}</small>${canAdmin()?btn('connection:'+c.provider,c.enabled?'Pausar simulação':'Ativar simulação','small'):''}</div>`:''}</article>`).join('')}</div>`;
 }
 function setupDialog(provider) {
   const c=state.connections.find(item=>item.provider===provider),tp=provider==='TotalPass';
-  const steps=tp?['O responsável pelo fithook solicita o credenciamento como sistema de gestão.','Após a liberação, o administrador seleciona o sistema pelo nome homologado no portal TotalPass e copia a chave da unidade.','O fithook autentica a unidade e cadastra o endereço que receberá os check-ins.']:
-    ['O responsável pelo fithook solicita a integração de controle de acesso ao Wellhub.','A equipe técnica configura o Gym ID da unidade, as credenciais e o endereço de recebimento de eventos.','O administrador habilita o recebimento e confere uma visita no ambiente disponibilizado.'];
+  const steps=tp?[
+    'Abra o portal TotalPass da sua unidade.',
+    'Copie a chave da unidade.',
+    'Cole a chave abaixo e toque em Conectar.'
+  ]:[
+    'Peça a liberação da integração Wellhub.',
+    'A equipe técnica configura o Gym ID da unidade.',
+    'Confirme a conexão e acompanhe uma visita de teste.'
+  ];
   const guide=tp?'https://ajuda.totalpass.com.br/hc/pt-br/articles/48920022036635':'https://wellhub.com/pt-br/partners/integrate-with-wellhub/';
-  let content=`<ol class="setup-steps">${steps.map(s=>`<li>${s}</li>`).join('')}</ol><a class="setup-guide" href="${guide}" target="_blank" rel="noopener noreferrer">Guia oficial da ${provider==='Wellhub'?'integração Wellhub':'TotalPass'} ↗</a>`;
-  if (c.ready) content+=`<p class="alert">${c.sandbox?'Ambiente de homologação. ':''}Acompanhe as entradas em Hoje e registre a presença do aluno na quadra.</p>`;
+  const stepsBlock=`<p class="setup-lead">${tp?'Em 3 passos você liga a TotalPass ao fithook.':'Em 3 passos você liga o Wellhub ao fithook.'}</p>
+    <ol class="setup-steps">${steps.map((s,i)=>`<li><span class="setup-num" aria-hidden="true">${i+1}</span><span>${s}</span></li>`).join('')}</ol>
+    <a class="setup-guide" href="${guide}" target="_blank" rel="noopener noreferrer">Ver guia oficial ↗</a>`;
+  let content=stepsBlock;
+  if (c.ready) content=`<div class="connect-ready">${icon('check')}<div><strong>Unidade conectada</strong><p class="sub">${c.sandbox?'Ambiente de homologação. ':''}Acompanhe as entradas em Hoje e registre a presença do aluno na quadra.</p></div></div>`;
   else if (state.role==='admin' && tp) {
-    const keyField=`<label>Chave da unidade TotalPass (place_api_key)<input type="password" name="placeKey" autocomplete="off" maxlength="256" required ${c.configured?'':'disabled'}></label>`;
-    if (c.configured) content+=form(keyField,'Conectar unidade');
+    const keyField=`<label class="connect-key"><span class="connect-key-label">Chave da unidade</span><span class="connect-key-hint">Cole aqui a chave copiada no portal TotalPass</span><input type="password" name="placeKey" autocomplete="off" maxlength="256" required placeholder="Cole a chave da unidade" ${c.configured?'':'disabled'}></label>`;
+    if (c.configured) content+=form(keyField,'Conectar');
     else {
       const help={
         PISTA_WEBHOOK_ORIGIN:'informe o domínio HTTPS público sem barra final',
@@ -242,16 +258,37 @@ function setupDialog(provider) {
         PISTA_WEBHOOK_SECRET:'informe um segredo estável com pelo menos 32 caracteres'
       };
       const settings=(c.pendingSettings||[]).filter(name=>Object.hasOwn(help,name));
-      content+=`<div class="activation-pending">${keyField}<p>Para liberar o campo, ajuste a configuração do backend e reinicie o serviço. No Easypanel, faça um novo deploy e atualize esta página.</p>
+      content+=`<div class="activation-pending">${keyField}<p>O campo ainda está bloqueado. Peça ao responsável técnico para concluir a configuração do servidor e atualize esta página.</p>
         ${settings.length?`<ul>${settings.map(name=>`<li><code>${esc(name)}</code> — ${help[name]}</li>`).join('')}</ul>`:''}</div>`;
     }
   }
-  else if (state.role==='admin' && c.configured) content+=form(`<p>Ambiente de ${c.sandbox?'homologação':'produção'}.</p>`,'Conectar unidade');
-  else content+=`<p class="alert">${state.role==='demo'?'Na demonstração, use um identificador fictício para testar a chegada de um aluno.':state.role==='admin'?'Aguardando credenciais e configuração técnica para esta unidade.':'O administrador da unidade acompanha a ativação.'}</p>`;
+  else if (state.role==='admin' && c.configured) content+=form(`<p class="setup-env">Ambiente de ${c.sandbox?'homologação':'produção'}.</p>`,'Conectar');
+  else content+=`<p class="alert">${state.role==='demo'?'Na demonstração, use um identificador fictício para testar a chegada de um aluno.':state.role==='admin'?'Aguardando credenciais e configuração técnica para esta unidade.':'Peça ao administrador da unidade para colar a chave e concluir a conexão.'}</p>`;
   if (state.role==='demo' && c.enabled) content+=btn('trial:'+provider,'Simular chegada','primary');
-  modal('Ativação · '+provider,content);
+  modal((c.ready?'Conexão':'Conectar')+' · '+provider,content);
   const f=dialog.querySelector('form');
-  if (f) f.onsubmit=submit(async data=>{await mutate('connect-operator',{provider,...data});dialog.close();notice('Conexão configurada.');});
+  if (f) f.onsubmit=async e=>{
+    e.preventDefault();
+    const button=f.querySelector('[type=submit]'),err=f.querySelector('.error'),original=button.innerHTML;
+    const data=Object.fromEntries(new FormData(f));
+    button.disabled=true;err.textContent='';
+    button.classList.add('is-loading');
+    button.innerHTML=`<span class="btn-spinner" aria-hidden="true"></span>Conectando…`;
+    try {
+      await mutate('connect-operator',{provider,...data});
+      button.classList.remove('is-loading');
+      button.classList.add('is-success');
+      button.innerHTML=`${icon('check')}Conectado`;
+      await new Promise(resolve=>setTimeout(resolve,900));
+      dialog.close();
+      notice('Unidade conectada com sucesso.');
+    } catch(ex) {
+      err.textContent=friendlyError(ex.message);
+      button.classList.remove('is-loading','is-success');
+      button.innerHTML=original;
+      button.disabled=false;
+    }
+  };
 }
 const roleNames={demo:'Demonstração',admin:'Administrador',teacher:'Professor',desk:'Recepção'};
 const canAdmin=()=>['demo','admin'].includes(state.role);
@@ -500,7 +537,7 @@ function submit(callback){
   return async e=>{
     e.preventDefault();const f=e.currentTarget,button=f.querySelector('[type=submit]'),err=f.querySelector('.error');
     button.disabled=true;err.textContent='';
-    try{await callback(Object.fromEntries(new FormData(f)));}catch(ex){err.textContent=ex.message;}finally{button.disabled=false;}
+    try{await callback(Object.fromEntries(new FormData(f)));}catch(ex){err.textContent=friendlyError(ex.message);}finally{button.disabled=false;}
   };
 }
 document.addEventListener('beforeinput',e=>{
