@@ -17,7 +17,9 @@ export function setupAccounts({one,run,query,field,reject,transaction,createUnit
     return [salt,scryptSync(value,salt,64).toString('hex')];
   }
   const cookieHash = req => digest((req.headers.cookie||'').match(/(?:^|;\s*)pista_session=([\w-]+)/)?.[1]||'');
-  const accountFor = req => one('SELECT a.id,a.name FROM sessions s JOIN accounts a ON a.id=s.account WHERE s.hash=? AND s.expires>?',cookieHash(req),Date.now());
+  const accountFor = req => one(`SELECT a.id,a.name,(p.account IS NOT NULL) AS superadmin
+    FROM sessions s JOIN accounts a ON a.id=s.account LEFT JOIN platform_admins p ON p.account=a.id
+    WHERE s.hash=? AND s.expires>?`,cookieHash(req),Date.now());
   function session(res,id) {
     const token=secret();
     run('DELETE FROM sessions WHERE expires<=?',Date.now());
@@ -27,6 +29,33 @@ export function setupAccounts({one,run,query,field,reject,transaction,createUnit
   function visibleUnits(account) {
     if (!account) return query('SELECT id,name FROM units WHERE id NOT IN (SELECT unit FROM private_units) ORDER BY id');
     return query('SELECT u.id,u.name,t.role FROM team t JOIN units u ON u.id=t.unit WHERE t.account=? ORDER BY u.id',account.id);
+  }
+  function registerUnit(account,name,requestId=null) {
+    const unit=createUnit(name);
+    run('INSERT INTO private_units VALUES(?)',unit);
+    run("INSERT INTO team VALUES(?,?,'admin')",account,unit);
+    run('INSERT INTO unit_registrations(unit,account,created_at,request_id) VALUES(?,?,?,?)',unit,account,Date.now(),requestId);
+    return unit;
+  }
+  function addUnit(account,body) {
+    if (!account) reject(401,'Entre na sua conta para adicionar uma unidade.');
+    const name=field(body.name), requestId=field(body.requestId,64);
+    return transaction(()=>{
+      const prior=one(`SELECT u.id,u.name FROM unit_registrations r JOIN units u ON u.id=r.unit
+        WHERE r.account=? AND r.request_id=?`,account.id,requestId);
+      if (prior && prior.name!==name) reject(409,'Esta solicitação já cadastrou outra unidade.');
+      return prior?.id ?? registerUnit(account.id,name,requestId);
+    });
+  }
+  function directory(account) {
+    if (!account) reject(401,'Entre para consultar as unidades.');
+    if (!account.superadmin) reject(403,'Acesso exclusivo do superadmin.');
+    return query(`SELECT u.id,u.name,a.name AS owner,a.email,r.created_at
+      FROM private_units p JOIN units u ON u.id=p.unit
+      LEFT JOIN unit_registrations r ON r.unit=u.id
+      LEFT JOIN team t ON t.unit=u.id AND t.role='admin'
+      LEFT JOIN accounts a ON a.id=COALESCE(r.account,t.account)
+      ORDER BY u.id DESC`);
   }
   function accept(account,token) {
     const hash=digest(field(token));
@@ -55,13 +84,7 @@ export function setupAccounts({one,run,query,field,reject,transaction,createUnit
       const name=field(body.name), [salt,hash]=passwordData(body.password), recovery=secret();
       return transaction(()=>{
         const id=Number(run('INSERT INTO accounts(name,email,salt,password_hash,recovery) VALUES(?,?,?,?,?)',name,email,salt,hash,digest(recovery)).lastInsertRowid);
-        let unit;
-        if (body.code) unit=accept(id,body.code);
-        else {
-          unit=createUnit(field(body.unitName));
-          run('INSERT INTO private_units VALUES(?)',unit);
-          run("INSERT INTO team VALUES(?,?,'admin')",id,unit);
-        }
+        const unit=body.code ? accept(id,body.code) : registerUnit(id,field(body.unitName));
         session(res,id);
         return {unit,recovery};
       });
@@ -94,5 +117,5 @@ export function setupAccounts({one,run,query,field,reject,transaction,createUnit
     run('INSERT INTO team_invites VALUES(?,?,?,?)',digest(code),unit,role,Date.now()+2*day);
     return {code};
   }
-  return {accountFor,visibleUnits,auth,inviteTeam};
+  return {accountFor,visibleUnits,auth,inviteTeam,addUnit,directory};
 }

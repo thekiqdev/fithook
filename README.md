@@ -49,6 +49,20 @@ Em **Entrar → Criar conta**, cadastre o responsável e sua unidade. Guarde o c
 
 Em **Minha conta → Convidar equipe**, o administrador gera um link individual para professor ou recepção. Abra o convite em outra sessão do navegador para testar um segundo perfil. Professores podem cadastrar planos e registrar recebimentos. A recepção pode cadastrar alunos e confirmar a presença.
 
+Para abrir outra unidade com a mesma conta, clique no nome da unidade no topo e selecione **＋ Adicionar unidade**, a última opção. Informe o nome e confirme. A nova unidade abre imediatamente, sem cobrança. A conta que a criou é sua administradora. Cada unidade tem seus próprios alunos, equipe, planos, agenda e integrações.
+
+### Superadmin da plataforma
+
+O menu **Unidades** permite consultar os cadastros de todas as unidades privadas, com ID, nome, responsável, e-mail e data de criação. É possível buscar por unidade ou responsável. Cadastros anteriores a este recurso aparecem com data indisponível. As permissões operacionais continuam vinculadas à equipe de cada unidade.
+
+Para habilitar o acesso, entre primeiro na conta que será usada pelo responsável da plataforma. Na **shell do backend** do mesmo ambiente, execute o comando abaixo com o e-mail dessa conta:
+
+```sh
+npm run superadmin -- conceder seu-email@exemplo.com
+```
+
+Atualize a página e abra **Unidades**. Para retirar o acesso, use `npm run superadmin -- revogar seu-email@exemplo.com`. O backend aplica a mudança também nas sessões já abertas.
+
 Em **Planos → Criar plano**, informe o nome, o preço total e o tipo. Um plano mensal dá acesso até a renovação no mês seguinte. No plano por aula, informe a quantidade de créditos (um para aula avulsa). Em **Vincular aluno**, confirme o recebimento manual via Pix. Um aluno com operadora e plano próprio pode escolher a origem ao registrar a chegada. O saldo particular é consumido apenas em visitas por aula lançadas no plano próprio.
 
 ## Antes do piloto real

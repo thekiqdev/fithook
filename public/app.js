@@ -14,6 +14,7 @@ const paths = {
   check:'<path d="m4 12 5 5 11-11"/>',clock:'<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',
   plus:'<path d="M12 5v14M5 12h14"/>',close:'<path d="m6 6 12 12M18 6 6 18"/>',
   calendar:'<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18"/>',
+  directory:'<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h2m4 0h2M8 11h2m4 0h2M10 21v-5h4v5"/>',
   pulse:'<path d="M2 13h5l3-8 4 14 3-8 2 2h3"/>'
 };
 const icon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${paths[name]}</svg>`;
@@ -28,7 +29,7 @@ const avatar = (name,id) => `<span class="avatar t${id%4}">${esc((name||'?').spl
 const labelDate = new Intl.DateTimeFormat('pt-BR',{weekday:'long',day:'numeric',month:'long',timeZone:'America/Sao_Paulo'});
 const dayFmt = new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo'});
 const timeFmt = new Intl.DateTimeFormat('pt-BR',{hour:'2-digit',minute:'2-digit',timeZone:'America/Sao_Paulo'});
-const pageHash={home:'',calendar:'#agenda',users:'#alunos',plans:'#planos',ranking:'#ranking',link:'#integracoes'};
+const pageHash={home:'',calendar:'#agenda',users:'#alunos',plans:'#planos',ranking:'#ranking',link:'#integracoes',directory:'#unidades'};
 let state, unit = unitPref, page=Object.keys(pageHash).find(key=>pageHash[key]===location.hash)||'home', filter='all', search='', noticeTimer, version=0;
 async function api(path,body,params={}) {
   const url = new URL('/api/'+path,location.origin);
@@ -364,7 +365,7 @@ function authDialog(mode,inviteCode='') {
   dialog.querySelector('form').onsubmit=submit(async data=>{
     if(inviteCode&&!recover)data.code=inviteCode;
     const result=await api('auth/'+mode,data);
-    unit=result.unit;localStorage.setItem('pista.unit',unit);page=location.hash==='#agenda'?'calendar':'plans';search='';filter='all';
+    unit=result.unit;localStorage.setItem('pista.unit',unit);page=location.hash==='#agenda'?'calendar':location.hash==='#unidades'?'directory':'plans';search='';filter='all';
     if(inviteCode&&!recover)history.replaceState(null,'','/');
     await refresh(true);
     dialog.close();
@@ -374,6 +375,40 @@ function authDialog(mode,inviteCode='') {
 }
 function accountDialog() {
   modal('Minha conta',`<p><strong>${esc(state.account.name)}</strong> · ${roleNames[state.role]}</p><p class="sub">${esc(state.unit.name)}</p><div class="auth-links">${state.role==='admin'?btn('team','Convidar equipe','primary'):''}${btn('logout','Sair da conta')}</div>`);
+}
+function addUnitDialog(){
+  const requestId=crypto.randomUUID();
+  modal('Adicionar unidade',form('<p class="sub">A nova unidade ficará vinculada à sua conta. A ativação é gratuita.</p><label>Nome da unidade<input name="name" required maxlength="80" placeholder="Ex. JV Futevôlei Centro" autofocus></label>','Adicionar unidade'));
+  dialog.querySelector('form').onsubmit=submit(async data=>{
+    const result=await api('units',{name:data.name,requestId});
+    ++version;state=result;unit=result.unit.id;localStorage.setItem('pista.unit',unit);
+    page='home';filter='all';search='';history.replaceState(null,'',location.pathname+location.search);
+    dialog.close();render();notice('Unidade adicionada à sua conta.');
+  });
+}
+function directoryPage(){
+  return `<div class="heading"><div><p class="date">Superadmin</p><h1>Unidades cadastradas</h1></div></div>
+    <section class="panel"><div class="panel-head"><h2>Unidades <span class="count" id="directory-count">…</span></h2>
+    <input class="search" type="search" id="directory-search" aria-label="Buscar unidades" placeholder="Unidade, responsável ou e-mail"></div>
+    <div class="table-wrap" id="directory-rows" aria-live="polite"><p class="empty">Buscando unidades…</p></div></section>`;
+}
+async function loadDirectory(){
+  const target=$('#directory-rows'), input=$('#directory-search');
+  try {
+    const {units}=await api('admin/units');
+    if(!target.isConnected)return;
+    function show(){
+      const term=searchKey(input.value);
+      const rows=units.filter(u=>[u.name,u.owner,u.email,String(u.id)].some(v=>v && searchKey(v).includes(term)));
+      $('#directory-count').textContent=rows.length;
+      target.innerHTML=rows.length?`<table class="directory-table"><thead><tr><th>Unidade</th><th>Responsável</th><th>Cadastro</th></tr></thead><tbody>${rows.map(u=>
+        `<tr><td><strong>${esc(u.name)}</strong><small>ID ${esc(u.id)}</small></td><td>${esc(u.owner||'Sem responsável')}<small>${esc(u.email)}</small></td><td>${u.created_at?dayFmt.format(u.created_at):'Data indisponível'}</td></tr>`
+      ).join('')}</tbody></table>`:'<p class="empty">Nenhuma unidade encontrada.</p>';
+    }
+    input.oninput=show;show();
+  } catch(err){
+    if(target.isConnected)target.innerHTML=`<p class="empty" role="alert">${esc(err.message)} ${btn('reload-directory','Tentar novamente','small')}</p>`;
+  }
 }
 function teamDialog() {
   modal('Convidar equipe',form('<label>Perfil<select name="role"><option value="teacher">Professor</option><option value="desk">Recepção</option></select></label>','Gerar convite'));
@@ -448,9 +483,13 @@ function bookingDialog(provider){
   });
 }
 function render() {
-  app.innerHTML=`<div class="layout"><aside class="rail">${brand}<nav class="nav" aria-label="Navegação principal">${Object.entries(pageNames).map(([key,label])=>`<button data-page="${key}" class="${page===key?'active':''}" ${page===key?'aria-current="page"':''}>${icon(key)}${label}</button>`).join('')}</nav><div class="railfoot"><span class="avatar">${icon('users')}</span><div>${esc(state.account?.name||'Recepção')}<small>${roleNames[state.role]}</small></div></div></aside>
-  <main class="main"><header class="top"><label class="unit">${icon('pin')}<select id="unit" aria-label="Selecionar unidade">${state.units.map(u=>`<option value="${u.id}" ${u.id===unit?'selected':''}>${esc(u.name)}</option>`).join('')}</select></label><div class="tools">${state.account?btn('account','Minha conta','small'):'<span class="demo"><i></i>Demonstração</span>'+btn('login','Entrar','small')}</div></header><div class="content">${page==='home'?dashboard():page==='calendar'?agendaPage():page==='users'?students():page==='plans'?plansPage():page==='ranking'?rankingPage():connections()}</div></main></div>`;
+  const pages=state.account?.superadmin?{...pageNames,directory:'Unidades'}:pageNames;
+  if(page==='directory' && !state.account?.superadmin)page='home';
+  const unitOptions=state.units.map(u=>`<option value="${u.id}" ${u.id===unit?'selected':''}>${esc(u.name)}</option>`).join('');
+  app.innerHTML=`<div class="layout"><aside class="rail">${brand}<nav class="nav" aria-label="Navegação principal">${Object.entries(pages).map(([key,label])=>`<button data-page="${key}" class="${page===key?'active':''}" ${page===key?'aria-current="page"':''}>${icon(key)}${label}</button>`).join('')}</nav><div class="railfoot"><span class="avatar">${icon('users')}</span><div>${esc(state.account?.name||'Recepção')}<small>${roleNames[state.role]}</small></div></div></aside>
+  <main class="main"><header class="top"><label class="unit">${icon('pin')}<select id="unit" aria-label="Selecionar unidade">${unitOptions}${state.account?'<option value="add">＋ Adicionar unidade</option>':''}</select></label><div class="tools">${state.account?btn('account','Minha conta','small'):'<span class="demo"><i></i>Demonstração</span>'+btn('login','Entrar','small')}</div></header><div class="content">${page==='home'?dashboard():page==='directory'?directoryPage():page==='calendar'?agendaPage():page==='users'?students():page==='plans'?plansPage():page==='ranking'?rankingPage():connections()}</div></main></div>`;
   if(page==='calendar')loadAgenda();
+  if(page==='directory')loadDirectory();
 }
 const selectProvider = (value,privateOption=false) => `<label>Operadora<select name="provider">${(privateOption?['Particular','TotalPass','Wellhub']:['TotalPass','Wellhub']).map(p=>`<option ${p===value?'selected':''}>${p}</option>`).join('')}</select></label>`;
 const studentFields = (v={}) => `${contactFields()}${selectProvider(v.provider||'Particular',true)}<label class="member-field" ${!v.provider?'hidden':''}>Identificador na operadora<input name="member" maxlength="80" ${!v.provider?'disabled':'required'} value="${esc(v.member||'')}" placeholder="Ex. DEMO-107"></label>`;
@@ -551,6 +590,7 @@ document.addEventListener('click',async e=>{
   try{
     if(['login','signup','recover'].includes(action)){authDialog(action,new URLSearchParams(location.search).get('equipe')||'');return;}
     if(action==='account'){accountDialog();return;}
+    if(action==='reload-directory'){render();return;}
     if(action==='team'){teamDialog();return;}
     if(action==='setup'){setupDialog(arg);return;}
     if(action==='agenda-refresh'){await loadAgenda();return;}
@@ -655,6 +695,7 @@ document.addEventListener('change',async e=>{if(e.target.name==='provider' && e.
     return;
   }
   if(e.target.id==='unit'){
+  if(e.target.value==='add'){e.target.value=String(unit);addUnitDialog();return;}
   const previous=unit;unit=Number(e.target.value);filter='all';search='';
   app.inert=true;
   try{await refresh(true);localStorage.setItem('pista.unit',unit);}catch(err){unit=previous;render();notice(err.message);}finally{app.inert=false;}

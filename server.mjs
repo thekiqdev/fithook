@@ -194,6 +194,11 @@ async function handle(req,res) {
     }
     const account=accounts.accountFor(req);
     if (publicOrigin && !account) reject(401,'Entre para acessar o painel da sua unidade.');
+    if (!post && url.pathname==='/api/admin/units') return json(200,{units:accounts.directory(account)});
+    if (post && url.pathname==='/api/units') {
+      const id=accounts.addUnit(account,body);
+      return json(200,state(unitById(id),accounts.visibleUnits(account),account,'admin'));
+    }
     const units=accounts.visibleUnits(account);
     const selected=url.searchParams.has('unit') ? Number(url.searchParams.get('unit')) : (account ? units[0]?.id : units.find(u=>u.name==='JV Futevolei')?.id);
     const access=units.find(u=>u.id===selected);

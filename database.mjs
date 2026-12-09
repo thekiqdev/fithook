@@ -113,7 +113,7 @@ export function migrateDatabase(store, {demo=!process.env.PISTA_PUBLIC_ORIGIN &&
   db.exec('BEGIN IMMEDIATE');
   try {
     const version = store.one('PRAGMA user_version').user_version;
-    if (version > 2) throw new Error('O banco exige uma versão mais recente do fithook.');
+    if (version > 3) throw new Error('O banco exige uma versão mais recente do fithook.');
     if (version === 0) {
       baseline(store, demo);
       db.exec('PRAGMA user_version=1');
@@ -121,6 +121,16 @@ export function migrateDatabase(store, {demo=!process.env.PISTA_PUBLIC_ORIGIN &&
     if (version < 2) {
       createBookingTables(db);
       db.exec('PRAGMA user_version=2');
+    }
+    if (version < 3) {
+      db.exec(`
+        CREATE TABLE platform_admins(account INTEGER PRIMARY KEY REFERENCES accounts(id));
+        CREATE TABLE unit_registrations(
+          unit INTEGER PRIMARY KEY REFERENCES private_units(unit), account INTEGER NOT NULL REFERENCES accounts(id),
+          created_at INTEGER NOT NULL, request_id TEXT, UNIQUE(account,request_id)
+        );
+        PRAGMA user_version=3;
+      `);
     }
     db.exec('COMMIT');
   } catch (err) {

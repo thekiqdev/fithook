@@ -7,6 +7,7 @@
   "scripts": {
     "start": "node server.mjs",
     "migrate": "node scripts/migrate.mjs",
+    "superadmin": "node scripts/superadmin.mjs",
     "test": "node --test",
     "piloto": "node --test test/piloto.test.mjs",
     "backup": "node scripts/banco.mjs backup",

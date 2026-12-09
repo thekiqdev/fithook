@@ -58,6 +58,8 @@ form:has(.connect-key) .btn.primary,form:has(.setup-env) .btn.primary{width:100%
 .integration-card .sub{margin-bottom:1.2rem}
 .visit-origin{display:block;margin-top:.2rem;color:var(--sub);font-size:.72rem}
 .badge.review{background:#fef0cb;color:#65480a}
+.directory-table small{display:block;color:var(--sub);margin-top:3px;overflow-wrap:anywhere}
+@media(max-width:580px){.directory-table td,.directory-table th{padding:10px 8px;font-size:.83rem}.directory-table td:first-child,.directory-table th:first-child{padding-left:12px}}
 .agenda-date{display:flex;align-items:center;gap:8px;color:var(--sub);font-size:.9rem}
 .booking-list{list-style:none;margin:0;padding:0}
 .booking-list li,.agenda-connections .card{display:flex;align-items:center;justify-content:space-between;gap:14px}

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -193,6 +193,36 @@ test('primeira visita, presença, repetição, convites e isolamento entre unida
   assert.equal((await request('team-invite',{role:'admin'},staff.cookie)).status,403);
   assert.equal((await request('auth/signup',{...user,email:'extra@example.test',code:teamInvite.data.code})).status,400);
   const other=await request('auth/signup',{...user,email:'outro@example.test'});
+  await t.test('cada conta adiciona unidades próprias e o superadmin consulta o cadastro global',async()=>{
+    const add={name:'Quadra Sul',requestId:'teste-segunda-unidade'};
+    assert.equal((await request('units',add)).status,401);
+    assert.equal((await request('admin/units')).status,401);
+    assert.equal((await request('admin/units',null,owner.cookie)).status,403);
+    assert.equal((await write('units',{...add,name:'  '})).status,400);
+    const copies=await Promise.all([write('units',add),write('units',add)]);
+    const added=copies[0].data;
+    assert.equal(copies[0].status,200);assert.equal(copies[1].data.unit.id,added.unit.id);
+    assert.equal(added.unit.name,add.name);assert.equal(added.role,'admin');
+    assert.equal(added.units.length,2);assert.equal(added.students.length,0);assert.equal(added.plans.length,0);
+    assert.equal(added.connections.length,2);
+    assert.equal((await write('units',{...add,name:'Outro nome'})).status,409);
+    assert.equal((await request('state?unit='+added.unit.id,null,staff.cookie)).status,403);
+    assert.equal((await request('state?unit='+added.unit.id,null,other.cookie)).status,403);
+    const command=(action,email)=>execFileSync(process.execPath,['scripts/superadmin.mjs',action,email],{
+      cwd:new URL('../',import.meta.url),env:{...process.env,PISTA_DATA_DIR:dir},stdio:'pipe'
+    });
+    assert.throws(()=>command('conceder','inexistente@example.test'));
+    command('conceder',user.email);
+    const list=await request('admin/units',null,owner.cookie);
+    assert.equal(list.status,200);assert.equal(list.data.units.length,3);
+    const registration=list.data.units.find(row=>row.id===added.unit.id);
+    assert.equal(registration.email,user.email);assert.equal(registration.owner,user.name);assert.ok(registration.created_at);
+    assert.equal(list.data.units.some(row=>row.id===other.data.unit),true);
+    assert.equal((await request('state?unit='+other.data.unit,null,owner.cookie)).status,403);
+    assert.equal((await request('admin/units',null,staff.cookie)).status,403);
+    command('revogar',user.email);
+    assert.equal((await request('admin/units',null,owner.cookie)).status,403);
+  });
   assert.equal((await request('state?unit='+privateUnit,null,other.cookie)).status,403);
   const teacherInvite=await write('team-invite',{role:'teacher'});
   assert.equal((await request('auth/join',{code:teacherInvite.data.code},other.cookie)).status,200);
