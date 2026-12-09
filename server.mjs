@@ -195,6 +195,29 @@ async function handle(req,res) {
     const account=accounts.accountFor(req);
     if (publicOrigin && !account) reject(401,'Entre para acessar o painel da sua unidade.');
     if (!post && url.pathname==='/api/admin/units') return json(200,{units:accounts.directory(account)});
+    if (url.pathname.startsWith('/api/admin/accounts')) {
+      accounts.requirePlatform(account);
+      if (!post && url.pathname==='/api/admin/accounts') return json(200,{customers:accounts.customers()});
+      const match=url.pathname.match(/^\/api\/admin\/accounts\/([1-9]\d*)(?:\/(units)(?:\/([1-9]\d*))?)?$/);
+      if (!match) reject(404,'Endereço inexistente.');
+      const customer=accounts.customer(Number(match[1]));
+      if (!post && !match[2]) {
+        const units=accounts.customerUnits(customer.id).map(unit=>{
+          const sources=bookings.sources(unit.id);
+          return {...unit,integrations:sources.map(source=>({provider:source.provider,
+            checkin:operators.info(unit.id,source.provider).ready,booking:source.ready,sandbox:!!source.sandbox}))};
+        });
+        return json(200,{customer,units});
+      }
+      if (!post) reject(404,'Endereço inexistente.');
+      if (!match[2]) accounts.renameCustomer(customer.id,body.name);
+      else if (match[3]) accounts.renameUnit(customer.id,Number(match[3]),body.name);
+      else return json(200,{unit:accounts.addUnit(customer,body)});
+      return json(200,{ok:true});
+    }
+    if (!post && url.pathname==='/api/state' && account?.superadmin && url.searchParams.get('scope')==='platform') {
+      return json(200,{account,role:'platform',unit:null,units:accounts.visibleUnits(account)});
+    }
     if (post && url.pathname==='/api/units') {
       const id=accounts.addUnit(account,body);
       return json(200,state(unitById(id),accounts.visibleUnits(account),account,'admin'));

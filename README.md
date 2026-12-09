@@ -45,7 +45,7 @@ Em **Alunos**, busque pelo nome ou pelo identificador de qualquer operadora. Cli
 
 ## Cadastro, equipe e planos
 
-Em **Entrar → Criar conta**, cadastre o responsável e sua unidade. Guarde o código de recuperação exibido após o cadastro. O e-mail é o identificador da conta. A versão local usa esse código para recuperar a senha e permite testar com endereços fictícios.
+Em **Entrar → Criar conta**, informe o responsável, o nome da conta cliente e o nome da primeira unidade. Guarde o código de recuperação exibido após o cadastro.
 
 Em **Minha conta → Convidar equipe**, o administrador gera um link individual para professor ou recepção. Abra o convite em outra sessão do navegador para testar um segundo perfil. Professores podem cadastrar planos e registrar recebimentos. A recepção pode cadastrar alunos e confirmar a presença.
 
@@ -53,15 +53,15 @@ Para abrir outra unidade com a mesma conta, clique no nome da unidade no topo e 
 
 ### Superadmin da plataforma
 
-O menu **Unidades** permite consultar os cadastros de todas as unidades privadas, com ID, nome, responsável, e-mail e data de criação. É possível buscar por unidade ou responsável. Cadastros anteriores a este recurso aparecem com data indisponível. As permissões operacionais continuam vinculadas à equipe de cada unidade.
+O superadmin entra em **Contas clientes**. A lista mostra o negócio, o titular, o e-mail e a quantidade de unidades. Selecione uma conta para editar seu nome, adicionar ou renomear unidades e consultar os vínculos de check-in e agenda de cada unidade na TotalPass e no Wellhub. O cliente configura as credenciais no painel da respectiva unidade. Contas anteriores são agrupadas pelo titular original. Os convites de professor e recepção concedem acesso operacional às unidades escolhidas.
 
-Para habilitar o acesso, entre primeiro na conta que será usada pelo responsável da plataforma. Na **shell do backend** do mesmo ambiente, execute o comando abaixo com o e-mail dessa conta:
+Para habilitar o acesso, execute o comando abaixo na **shell do backend** do ambiente desejado.
 
 ```sh
-npm run superadmin -- conceder seu-email@exemplo.com
+npm run superadmin -- interno admin@fithook.com.br
 ```
 
-Atualize a página e abra **Unidades**. Para retirar o acesso, use `npm run superadmin -- revogar seu-email@exemplo.com`. O backend aplica a mudança também nas sessões já abertas.
+Se o e-mail for novo, o comando cria um login de plataforma sem unidades e exibe uma única vez o código para definir a senha em **Recuperar acesso**. Para um login existente, o modo `interno` preserva a senha e os dados das unidades. Para promover um titular que também deve constar na lista de clientes, use `conceder`. Para retirar o privilégio, use `revogar`. Atualize a página após a mudança.
 
 Em **Planos → Criar plano**, informe o nome, o preço total e o tipo. Um plano mensal dá acesso até a renovação no mês seguinte. No plano por aula, informe a quantidade de créditos (um para aula avulsa). Em **Vincular aluno**, confirme o recebimento manual via Pix. Um aluno com operadora e plano próprio pode escolher a origem ao registrar a chegada. O saldo particular é consumido apenas em visitas por aula lançadas no plano próprio.
 

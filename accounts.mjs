@@ -4,6 +4,19 @@ const secret = () => randomBytes(24).toString('base64url');
 const digest = value => createHash('sha256').update(value).digest('hex');
 const day = 86400000;
 
+function passwordHash(password) {
+  const salt=secret();
+  return [salt,scryptSync(password,salt,64).toString('hex')];
+}
+function insertAccount(run,name,email,credentials) {
+  const recovery=secret();
+  const id=Number(run('INSERT INTO accounts(name,email,salt,password_hash,recovery) VALUES(?,?,?,?,?)',name,email,...credentials,digest(recovery)).lastInsertRowid);
+  return {id,recovery};
+}
+export function createPlatformLogin(run,email) {
+  if (email.length>254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Informe um e-mail válido.');
+  return insertAccount(run,'Superadmin',email,passwordHash(secret()));
+}
 export function setupAccounts({one,run,query,field,reject,transaction,createUnit},secureSessions=false) {
   const cookieFlags='; Path=/; HttpOnly; SameSite=Strict'+(secureSessions?'; Secure':'');
   function emailOf(value) {
@@ -13,12 +26,13 @@ export function setupAccounts({one,run,query,field,reject,transaction,createUnit
   }
   function passwordData(value) {
     if (typeof value!=='string' || value.length<10 || value.length>128) reject(400,'Use uma senha de 10 a 128 caracteres.');
-    const salt=secret();
-    return [salt,scryptSync(value,salt,64).toString('hex')];
+    return passwordHash(value);
   }
   const cookieHash = req => digest((req.headers.cookie||'').match(/(?:^|;\s*)pista_session=([\w-]+)/)?.[1]||'');
-  const accountFor = req => one(`SELECT a.id,a.name,(p.account IS NOT NULL) AS superadmin
+  const accountFor = req => one(`SELECT a.id,a.name,(p.account IS NOT NULL) AS superadmin,
+    (c.owner IS NOT NULL) AS customer,c.name AS customerName
     FROM sessions s JOIN accounts a ON a.id=s.account LEFT JOIN platform_admins p ON p.account=a.id
+    LEFT JOIN customer_accounts c ON c.owner=a.id AND c.internal=0
     WHERE s.hash=? AND s.expires>?`,cookieHash(req),Date.now());
   function session(res,id) {
     const token=secret();
@@ -39,6 +53,7 @@ export function setupAccounts({one,run,query,field,reject,transaction,createUnit
   }
   function addUnit(account,body) {
     if (!account) reject(401,'Entre na sua conta para adicionar uma unidade.');
+    if (!one('SELECT 1 FROM customer_accounts WHERE owner=? AND internal=0',account.id)) reject(403,'Somente o titular da conta cliente pode adicionar unidades.');
     const name=field(body.name), requestId=field(body.requestId,64);
     return transaction(()=>{
       const prior=one(`SELECT u.id,u.name FROM unit_registrations r JOIN units u ON u.id=r.unit
@@ -47,14 +62,36 @@ export function setupAccounts({one,run,query,field,reject,transaction,createUnit
       return prior?.id ?? registerUnit(account.id,name,requestId);
     });
   }
-  function directory(account) {
-    if (!account) reject(401,'Entre para consultar as unidades.');
+  function requirePlatform(account) {
+    if (!account) reject(401,'Entre para acessar a administração.');
     if (!account.superadmin) reject(403,'Acesso exclusivo do superadmin.');
-    return query(`SELECT u.id,u.name,a.name AS owner,a.email,r.created_at
-      FROM private_units p JOIN units u ON u.id=p.unit
-      LEFT JOIN unit_registrations r ON r.unit=u.id
-      LEFT JOIN team t ON t.unit=u.id AND t.role='admin'
-      LEFT JOIN accounts a ON a.id=COALESCE(r.account,t.account)
+  }
+  function customers() {
+    return query(`SELECT c.owner AS id,c.name,a.name AS contact,a.email,COUNT(r.unit) AS unit_count
+      FROM customer_accounts c JOIN accounts a ON a.id=c.owner
+      LEFT JOIN unit_registrations r ON r.account=c.owner WHERE c.internal=0 GROUP BY c.owner ORDER BY c.name COLLATE NOCASE,c.owner`);
+  }
+  function customer(id) {
+    const row=one('SELECT c.owner AS id,c.name,a.name AS contact,a.email FROM customer_accounts c JOIN accounts a ON a.id=c.owner WHERE c.owner=? AND c.internal=0',id);
+    if (!row) reject(404,'Conta cliente não encontrada.');
+    return row;
+  }
+  function customerUnits(id) {
+    return query('SELECT u.id,u.name,r.created_at FROM unit_registrations r JOIN units u ON u.id=r.unit WHERE r.account=? ORDER BY u.id',id);
+  }
+  function renameCustomer(id,name) {
+    run('UPDATE customer_accounts SET name=? WHERE owner=?',field(name),id);
+  }
+  function renameUnit(id,unit,name) {
+    const updated=run('UPDATE units SET name=? WHERE id=? AND EXISTS(SELECT 1 FROM unit_registrations WHERE unit=? AND account=?)',field(name),unit,unit,id);
+    if (!updated.changes) reject(404,'Unidade não encontrada nesta conta.');
+  }
+  function directory(account) {
+    requirePlatform(account);
+    return query(`SELECT u.id,u.name,a.name AS owner,a.email,NULLIF(r.created_at,0) AS created_at
+      FROM unit_registrations r JOIN units u ON u.id=r.unit
+      JOIN customer_accounts c ON c.owner=r.account AND c.internal=0
+      JOIN accounts a ON a.id=c.owner
       ORDER BY u.id DESC`);
   }
   function accept(account,token) {
@@ -81,9 +118,10 @@ export function setupAccounts({one,run,query,field,reject,transaction,createUnit
     const existing=one('SELECT * FROM accounts WHERE email=?',email);
     if(path==='signup') {
       if(existing) reject(409,'Este e-mail já tem uma conta. Use Entrar.');
-      const name=field(body.name), [salt,hash]=passwordData(body.password), recovery=secret();
+      const name=field(body.name), credentials=passwordData(body.password);
       return transaction(()=>{
-        const id=Number(run('INSERT INTO accounts(name,email,salt,password_hash,recovery) VALUES(?,?,?,?,?)',name,email,salt,hash,digest(recovery)).lastInsertRowid);
+        const {id,recovery}=insertAccount(run,name,email,credentials);
+        if (!body.code) run('INSERT INTO customer_accounts(owner,name) VALUES(?,?)',id,field(body.customerName ?? name));
         const unit=body.code ? accept(id,body.code) : registerUnit(id,field(body.unitName));
         session(res,id);
         return {unit,recovery};
@@ -94,7 +132,7 @@ export function setupAccounts({one,run,query,field,reject,transaction,createUnit
       const actual=scryptSync(body.password,existing?.salt||'pista-login',64);
       if (!existing || !timingSafeEqual(actual,Buffer.from(existing.password_hash,'hex'))) reject(401,'E-mail ou senha incorretos.');
       return transaction(()=>{
-        const unit=body.code ? accept(existing.id,body.code) : visibleUnits(existing)[0].id;
+        const unit=body.code ? accept(existing.id,body.code) : visibleUnits(existing)[0]?.id ?? null;
         session(res,existing.id);
         return {unit};
       });
@@ -106,7 +144,7 @@ export function setupAccounts({one,run,query,field,reject,transaction,createUnit
         run('UPDATE accounts SET salt=?,password_hash=?,recovery=? WHERE id=?',salt,hash,digest(recovery),existing.id);
         run('DELETE FROM sessions WHERE account=?',existing.id);
         session(res,existing.id);
-        return {unit:visibleUnits(existing)[0].id,recovery};
+        return {unit:visibleUnits(existing)[0]?.id ?? null,recovery};
       });
     }
     reject(404,'Ação inexistente.');
@@ -117,5 +155,5 @@ export function setupAccounts({one,run,query,field,reject,transaction,createUnit
     run('INSERT INTO team_invites VALUES(?,?,?,?)',digest(code),unit,role,Date.now()+2*day);
     return {code};
   }
-  return {accountFor,visibleUnits,auth,inviteTeam,addUnit,directory};
+  return {accountFor,visibleUnits,auth,inviteTeam,addUnit,directory,requirePlatform,customers,customer,customerUnits,renameCustomer,renameUnit};
 }
