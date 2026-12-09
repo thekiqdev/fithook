@@ -1,5 +1,6 @@
 import { setupAccounts } from './accounts.mjs';
 import { setupPlans } from './plans.mjs';
+import { setupPlatformPlans } from './platform-plans.mjs';
 import { setupIntegrations } from './integrations.mjs';
 import { setupBookings } from './bookings.mjs';
 import { gymSettings } from './integration-settings.mjs';
@@ -49,6 +50,7 @@ const bookings = setupBookings(shared);
 const gyms=gymSettings(shared,process.env);
 setInterval(()=>bookings.fetchDetails().catch(()=>console.error('Falha ao consultar detalhes das reservas.')),5000).unref();
 const plans = setupPlans(shared);
+const platformPlans=setupPlatformPlans(shared);
 function providerOf(value) {
   if (!providers.includes(value)) reject(400, 'Operadora inválida.');
   return value;
@@ -197,12 +199,23 @@ async function handle(req,res) {
     const account=accounts.accountFor(req);
     if (publicOrigin && !account) reject(401,'Entre para acessar o painel da sua unidade.');
     if (!post && url.pathname==='/api/admin/units') return json(200,{units:accounts.directory(account)});
+    const planRoute=url.pathname.match(/^\/api\/admin\/plans(?:\/([1-9]\d*))?$/);
+    if(planRoute){
+      accounts.requirePlatform(account);
+      if(post)return json(200,{id:platformPlans.save(planRoute[1]?Number(planRoute[1]):null,body)});
+      if(!planRoute[1])return json(200,{plans:platformPlans.list()});
+      reject(404,'Endereço inexistente.');
+    }
     if (url.pathname.startsWith('/api/admin/accounts')) {
       accounts.requirePlatform(account);
       if (!post && url.pathname==='/api/admin/accounts') return json(200,{customers:accounts.customers()});
-      const match=url.pathname.match(/^\/api\/admin\/accounts\/([1-9]\d*)(?:\/(password|units)(?:\/([1-9]\d*)(?:\/(connections|gym))?)?)?$/);
+      const match=url.pathname.match(/^\/api\/admin\/accounts\/([1-9]\d*)(?:\/(password|units|plan)(?:\/([1-9]\d*)(?:\/(connections|gym))?)?)?$/);
       if (!match) reject(404,'Endereço inexistente.');
       const customer=accounts.customer(Number(match[1]));
+      if(match[2]==='plan'){
+        if(!post || match[3])reject(404,'Endereço inexistente.');
+        return json(200,{assignment:platformPlans.assign(customer.id,body)});
+      }
       if(match[2]==='password'){
         if(!post || match[3])reject(404,'Endereço inexistente.');
         return json(200,accounts.changePassword(customer,body.password));
@@ -230,7 +243,7 @@ async function handle(req,res) {
               webhook:source.webhook};
           })};
         });
-        return json(200,{customer,units});
+        return json(200,{customer,units,assignment:platformPlans.assigned(customer.id)});
       }
       if (!post) reject(404,'Endereço inexistente.');
       if (!match[2]) accounts.editCustomer(customer,body);

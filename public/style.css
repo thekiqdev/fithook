@@ -61,6 +61,8 @@ form:has(.connect-key) .btn.primary,form:has(.setup-env) .btn.primary{width:100%
 .directory-table small{display:block;color:var(--sub);margin-top:3px;overflow-wrap:anywhere}
 .platform-link{display:flex;align-items:center;gap:10px;padding:12px;border-radius:9px;background:var(--lime);color:#172419;font-weight:650;text-decoration:none}
 .platform-heading{margin-top:18px}.platform-heading h1,.directory-table a{overflow-wrap:anywhere}
+.platform-nav .platform-link:not([aria-current]){background:transparent;color:#e6eee7}
+.account-plan{margin-bottom:16px}.account-plan .sub{margin-top:6px}
 .platform-unit{padding:18px 22px;border-top:1px solid var(--line);display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center}
 .platform-unit h3{overflow-wrap:anywhere}.platform-unit small,.unit-integrations p{color:var(--sub);font-size:.85rem}
 .unit-integrations{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.unit-integrations p{margin:4px 0}

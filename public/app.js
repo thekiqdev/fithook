@@ -387,6 +387,78 @@ function addUnitDialog(){
   });
 }
 let activeCustomer=null;
+const platformCycles={monthly:'Mensal',annual:'Anual'};
+let platformCatalog=[];
+function platformTrial(days){return days===0?'Sem teste grátis':days+(days===1?' dia':' dias')+' de teste grátis';}
+async function loadPlatformPlans(target){
+  try{
+    const {plans}=await api('admin/plans');
+    if(!target.isConnected)return;
+    platformCatalog=plans;
+    target.innerHTML=`<div class="heading"><h1>Planos da plataforma</h1>${btn('new-platform-plan','Criar plano','primary','plus')}</div>
+      ${plans.length?`<section class="cards plan-grid">${plans.map(p=>`<article class="card plan-card"><h2>${esc(p.name)}</h2>
+      ${Object.entries(platformCycles).filter(([cycle])=>p[cycle+'_cents']!==null).map(([cycle,label])=>`<p>${label} · <strong>${money(p[cycle+'_cents'])}</strong></p>`).join('')}
+      <div class="plan-foot"><small>${platformTrial(p.trial_days)}</small>${btn('edit-platform-plan:'+p.id,'Editar plano','small')}</div></article>`).join('')}</section>`
+      :'<div class="panel empty">Nenhum plano cadastrado.</div>'}`;
+  }catch(err){if(target.isConnected)target.innerHTML=`<p class="empty" role="alert">${esc(err.message)} ${btn('reload-directory','Tentar novamente','small')}</p>`;}
+}
+function platformPlanDialog(id){
+  const plan=id?platformCatalog.find(p=>p.id===Number(id)):null;
+  if(id && !plan)return;
+  const prices=Object.entries(platformCycles).map(([key,label])=>{
+    const cents=plan?.[key+'_cents'];
+    return `<label>${label} (R$)<input name="${key}" inputmode="decimal" placeholder="0,00" value="${cents==null?'':(cents/100).toFixed(2).replace('.',',')}"></label>`;
+  }).join('');
+  modal(plan?'Editar plano da plataforma':'Criar plano da plataforma',form(`<label>Nome do plano<input name="name" required maxlength="80" value="${esc(plan?.name??'')}"></label>
+    <p class="sub">Informe o valor total de cada período oferecido. Deixe em branco o período que deseja omitir.</p>${prices}
+    <label>Dias de teste grátis<input name="days" type="number" min="0" max="9999" step="1" value="${plan?.trial_days??0}"></label>
+    ${plan?'<p class="sub">Alterações de preço e teste valem para novos vínculos.</p>':''}`,'Salvar plano'));
+  dialog.querySelector('form').onsubmit=submit(async data=>{
+    function cents(value){
+      const text=value.trim().replace(',','.');
+      if(!text)return null;
+      if(!/^\d+(?:\.\d{1,2})?$/.test(text))throw new Error('Informe os valores em reais, por exemplo 99,90.');
+      return Math.round(Number(text)*100);
+    }
+    await api('admin/plans'+(plan?'/'+plan.id:''),{name:data.name,monthly_cents:cents(data.monthly),annual_cents:cents(data.annual),trial_days:Number(data.days)});
+    dialog.close();render();notice('Plano salvo.');
+  });
+}
+function accountPlanSection(assignment){
+  let detail='Nenhum plano vinculado.';
+  if(assignment){
+    const end=assignment.trial_ends;
+    detail=`<strong>${esc(assignment.name)}</strong> · ${platformCycles[assignment.cycle]} · ${money(assignment.price_cents)}`;
+    if(end)detail+=`<br>${Date.now()<end?'Teste grátis até':'Teste encerrado em'} ${dayFmt.format(end)} às ${timeFmt.format(end)}`;
+  }
+  return `<section class="panel account-plan"><div class="panel-head"><div><h2>Plano da conta</h2><p class="sub">${detail}</p></div>
+    ${btn('assign-platform-plan',assignment?'Alterar plano':'Vincular plano','small')}</div></section>`;
+}
+async function assignPlatformPlan(){
+  const current=activeCustomer;
+  if(!current)return;
+  const {plans}=await api('admin/plans');
+  if(current!==activeCustomer || !$('#platform-content') || dialog.open)return;
+  if(!plans.length){
+    modal('Vincular plano',`<p class="sub">Cadastre o primeiro plano da plataforma para vinculá-lo à conta.</p>${btn('go-platform-plans','Abrir planos','primary')}`);return;
+  }
+  const options=plans.flatMap(p=>Object.entries(platformCycles).filter(([cycle])=>p[cycle+'_cents']!==null).map(([cycle,label])=>{
+    const selected=current.assignment?.plan===p.id && current.assignment.cycle===cycle;
+    return `<option value="${p.id}:${cycle}" ${selected?'selected':''}>${esc(p.name)} · ${label} · ${money(selected?current.assignment.price_cents:p[cycle+'_cents'])}${selected?' (atual)':''}</option>`;
+  })).join('');
+  modal('Plano de '+esc(current.customer.name),form(`<label>Plano e periodicidade<select name="choice" required>${options}</select></label><p class="sub" id="trial-preview"></p>`,'Salvar vínculo'));
+  const f=dialog.querySelector('form');
+  function preview(){
+    const p=plans.find(p=>p.id===Number(f.elements.choice.value.split(':')[0]));
+    $('#trial-preview').textContent=current.assignment?'Alterar o vínculo preserva o prazo de teste original da conta.':platformTrial(p.trial_days)+'.';
+  }
+  f.elements.choice.onchange=preview;preview();
+  f.onsubmit=submit(async data=>{
+    const [id,cycle]=data.choice.split(':');
+    await api('admin/accounts/'+current.customer.id+'/plan',{plan:Number(id),cycle});
+    dialog.close();render();notice('Plano da conta atualizado.');
+  });
+}
 async function loadDirectory(target,customerId){
   activeCustomer=null;
   try {
@@ -398,6 +470,7 @@ async function loadDirectory(target,customerId){
       target.innerHTML=`<a href="#contas">← Contas clientes</a>
         <div class="heading platform-heading"><div><h1>${esc(customer.name)}</h1><p class="sub">${esc(customer.contact)} · ${esc(customer.email)}</p></div>
         <div class="actions">${btn('edit-customer','Editar cadastro','small')}${customer.editableLogin?btn('customer-password','Alterar senha','small'):''}</div></div>
+        ${accountPlanSection(data.assignment)}
         <section class="panel"><div class="panel-head"><h2>Unidades <span class="count">${units.length}</span></h2>${btn('customer-add-unit','Adicionar unidade','primary','plus')}</div>
         ${units.map(u=>`<article class="platform-unit"><div><h3>${esc(u.name)}</h3><small>ID ${u.id}</small></div>
           ${btn('customer-edit-unit:'+u.id,'Editar unidade','small')}
@@ -494,12 +567,16 @@ function platformConnection(action,args){
 }
 function platformPanel(){
   page='directory';
+  activeCustomer=null;
+  const catalog=location.hash==='#planos-saas';
   const match=location.hash.match(/^#contas\/(\d+)$/);
-  if(!match && location.hash!=='#contas')history.replaceState(null,'',location.pathname+location.search+'#contas');
-  app.innerHTML=`<div class="layout"><aside class="rail">${brand}<nav class="nav" aria-label="Administração"><a class="platform-link" href="#contas">${icon('directory')}Contas clientes</a></nav></aside>
+  if(!catalog && !match && location.hash!=='#contas')history.replaceState(null,'',location.pathname+location.search+'#contas');
+  app.innerHTML=`<div class="layout"><aside class="rail">${brand}<nav class="nav platform-nav" aria-label="Administração"><a class="platform-link" href="#contas" ${catalog?'':'aria-current="page"'}>${icon('directory')}Contas clientes</a>
+    <a class="platform-link" href="#planos-saas" ${catalog?'aria-current="page"':''}>${icon('plans')}Planos</a></nav></aside>
     <main class="main"><header class="top"><strong>Superadmin</strong>${btn('logout','Sair da conta','small')}</header>
-    <div class="content" id="platform-content"><p class="empty">Buscando cadastro…</p></div></main></div>`;
-  loadDirectory($('#platform-content'),match?.[1]);
+    <div class="content" id="platform-content"><p class="empty">Carregando…</p></div></main></div>`;
+  if(catalog)loadPlatformPlans($('#platform-content'));
+  else loadDirectory($('#platform-content'),match?.[1]);
 }
 window.addEventListener('hashchange',()=>{if(state?.account?.superadmin)platformPanel();});
 function teamDialog() {
@@ -683,6 +760,9 @@ document.addEventListener('click',async e=>{
     if(['login','signup','recover'].includes(action)){authDialog(action,new URLSearchParams(location.search).get('equipe')||'');return;}
     if(action==='account'){accountDialog();return;}
     if(action==='reload-directory'){render();return;}
+    if(action==='go-platform-plans'){dialog.close();location.hash='planos-saas';return;}
+    if(action==='new-platform-plan' || action==='edit-platform-plan'){platformPlanDialog(arg);return;}
+    if(action==='assign-platform-plan'){await assignPlatformPlan();return;}
     if(action==='customer-password'){customerPassword();return;}
     if(['platform-connect','platform-disconnect','platform-gym'].includes(action)){platformConnection(action,arg);return;}
     if(['edit-customer','customer-add-unit','customer-edit-unit'].includes(action)){manageCustomer(action,arg);return;}
