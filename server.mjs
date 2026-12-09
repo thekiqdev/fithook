@@ -1,6 +1,7 @@
 import { setupAccounts } from './accounts.mjs';
 import { setupPlans } from './plans.mjs';
 import { setupPlatformPlans } from './platform-plans.mjs';
+import { setupModules } from './platform-modules.mjs';
 import { setupIntegrations } from './integrations.mjs';
 import { setupBookings } from './bookings.mjs';
 import { gymSettings } from './integration-settings.mjs';
@@ -44,13 +45,20 @@ function field(value, max = 80) {
   return value.trim();
 }
 const shared = {db,one,query,run,field,reject,transaction,createUnit};
-const accounts = setupAccounts(shared,Boolean(publicOrigin));
-const operators = setupIntegrations(shared);
-const bookings = setupBookings(shared);
+const platformPlans=setupPlatformPlans(shared);
+const modules=setupModules(shared);
+const accounts = setupAccounts({...shared,startBase:platformPlans.startBase},Boolean(publicOrigin));
+const operators = setupIntegrations({...shared,requireModule:modules.requireModule});
+const bookings = setupBookings({...shared,requireModule:modules.requireModule});
 const gyms=gymSettings(shared,process.env);
 setInterval(()=>bookings.fetchDetails().catch(()=>console.error('Falha ao consultar detalhes das reservas.')),5000).unref();
 const plans = setupPlans(shared);
-const platformPlans=setupPlatformPlans(shared);
+const featureRoutes={
+  calendar:['bookings','booking-connect'],
+  users:['students','student-edit','student-pause','student-delete','student-link','enrollment'],
+  plans:['plans','assign-plan','private-presence','reverse-presence'],
+  link:['connect-operator','connection','simulate','presence']
+};
 function providerOf(value) {
   if (!providers.includes(value)) reject(400, 'Operadora inválida.');
   return value;
@@ -58,6 +66,7 @@ function providerOf(value) {
 function flag(value) { if (typeof value !== 'boolean') reject(400, 'Opção inválida.'); return Number(value); }
 // Demonstration rules only. A real connector must use the operator's outcome.
 function reconcile(unit) {
+  if(!modules.available(modules.forCustomer(modules.owner(unit)),'link'))return;
   run(`UPDATE visits SET confirmed=1 WHERE unit=? AND confirmed=0 AND presence=1
     AND former_student IS NULL
     AND NOT EXISTS(SELECT 1 FROM operator_events e WHERE e.visit=visits.id)
@@ -114,6 +123,9 @@ function changeStudent(unit,body,action) {
   run("UPDATE students SET status='deleted',name='Aluno excluído',whatsapp='',provider='Particular',member=?,revision=revision+1 WHERE id=?",anonymous,s.id);
 }
 function state(unit, units, account, role) {
+  const customer=modules.owner(unit.id), catalog=modules.forCustomer(customer);
+  const has=key=>modules.available(catalog,key);
+  const canManage=customer!==null && account?.id===customer && !!account.customer;
   const connections = query('SELECT provider,enabled FROM connections WHERE unit=? ORDER BY provider',unit.id)
     .map(c=>({...c,...(role==='demo'?{ready:false,configured:false,sandbox:false}:operators.info(unit.id,c.provider,role==='admin'))}));
   const visits = query(`SELECT v.*,e.outcome,e.expires,e.environment,s.id AS student_id,s.status AS student_status,s.name,r.at AS reversed_at,r.reason AS reversal_reason FROM visits v
@@ -132,13 +144,18 @@ function state(unit, units, account, role) {
     }
     return {...v,status};
   });
-  const students=plans.listStudents(unit.id).map(s=>({...s,links:[]}));
+  const students=has('plans')?plans.listStudents(unit.id):has('users') || has('link')?
+    query("SELECT id,name,provider,member,whatsapp,status,revision FROM students WHERE unit=? AND status!='deleted' ORDER BY name",unit.id):[];
+  for(const s of students){s.links=[];if(!has('users'))delete s.whatsapp;}
   const byId=new Map(students.map(s=>[s.id,s]));
-  for (const {student,provider,member} of query('SELECT student,provider,member FROM student_links WHERE unit=? ORDER BY provider',unit.id)) {
-    byId.get(student).links.push({provider,member});
+  for (const {student,provider,member} of students.length?query('SELECT student,provider,member FROM student_links WHERE unit=? ORDER BY provider',unit.id):[]) {
+    byId.get(student)?.links.push({provider,member});
   }
-  return {unit,units,account,role,connections,visits,students,ranking:monthlyRanking(visits),
-    plans:query('SELECT * FROM plans WHERE unit=? ORDER BY name',unit.id)};
+  return {unit:{...unit,enrollment:has('users')?unit.enrollment:0},units,account,role,
+    modules:catalog.filter(m=>has(m.key)).map(({key,name,icon})=>({key,name,icon})),
+    subscription:canManage?{assignment:platformPlans.assigned(customer),catalog:catalog.filter(m=>m.enabled || m.extra_cents!==null)}:null,
+    connections:has('link')?connections:[],visits,students,ranking:has('ranking')?monthlyRanking(visits):{},
+    plans:has('plans')?query('SELECT * FROM plans WHERE unit=? ORDER BY name',unit.id):[]};
 }
 async function readRaw(req) {
   const chunks=[];
@@ -193,6 +210,7 @@ async function handle(req,res) {
     if (url.pathname === '/api/invite') {
       const unit = one('SELECT * FROM units WHERE invite=?',url.searchParams.get('token') || '');
       if (!unit || (publicOrigin && !one('SELECT 1 FROM private_units WHERE unit=?',unit.id))) reject(404,'Convite inválido.');
+      modules.requireModule(unit.id,'users');
       if (post) transaction(() => addStudent(unit,body));
       return json(200,{name:unit.name,enrollment:!!unit.enrollment});
     }
@@ -203,8 +221,14 @@ async function handle(req,res) {
     if(planRoute){
       accounts.requirePlatform(account);
       if(post)return json(200,{id:platformPlans.save(planRoute[1]?Number(planRoute[1]):null,body)});
-      if(!planRoute[1])return json(200,{plans:platformPlans.list()});
+      if(!planRoute[1])return json(200,{plans:platformPlans.list(),modules:modules.list()});
       reject(404,'Endereço inexistente.');
+    }
+    const moduleRoute=url.pathname.match(/^\/api\/admin\/modules\/([a-z]+)$/);
+    if(moduleRoute && post){
+      accounts.requirePlatform(account);
+      modules.save(moduleRoute[1],body);
+      return json(200,{ok:true});
     }
     if (url.pathname.startsWith('/api/admin/accounts')) {
       accounts.requirePlatform(account);
@@ -263,6 +287,14 @@ async function handle(req,res) {
     const access=units.find(u=>u.id===selected);
     if (!access) reject(403,'Você não tem acesso a esta unidade.');
     const unit=unitById(access.id), role=access.role || 'demo';
+    for(const [key,paths] of Object.entries(featureRoutes)){
+      if(paths.includes(url.pathname.slice(5)))modules.requireModule(unit.id,key);
+    }
+    if(url.pathname==='/api/module-extra' && post){
+      if(!account?.customer || account.id!==modules.owner(unit.id))reject(403,'Somente o titular pode alterar o plano da conta.');
+      modules.changeExtra(account.id,body);
+      return json(200,state(unit,units,account,role));
+    }
     if (url.pathname==='/api/bookings' && !post) {
       const day=url.searchParams.get('from') || pilotDate.format(Date.now());
       const from=Date.parse(day+'T00:00:00-03:00');

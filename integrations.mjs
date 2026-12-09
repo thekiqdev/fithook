@@ -74,7 +74,7 @@ export function createOperatorTables(db) {
   `);
 }
 
-export function setupIntegrations({db,one,run,reject,transaction}, env=process.env, request=httpsRequest) {
+export function setupIntegrations({db,one,run,reject,transaction,requireModule}, env=process.env, request=httpsRequest) {
   db.exec("UPDATE operator_events SET outcome='review',endpoint=NULL WHERE outcome='sending'");
   const gyms=gymSettings({one,run},env);
   const sandbox=env.PISTA_WELLHUB_ENV !== 'production';
@@ -243,6 +243,7 @@ export function setupIntegrations({db,one,run,reject,transaction}, env=process.e
       key=endpoint;
     }
     if (!unit || !info(unit,provider).ready) reject(403,'Unidade sem conexão.');
+    requireModule?.(unit,'link');
     if (!Number.isSafeInteger(at) || !Number.isSafeInteger(expires) || expires<=at || at>Date.now()+60000) invalid();
     const event='operator:'+digest(key);
     transaction(()=>{

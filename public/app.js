@@ -4,6 +4,7 @@ const $ = selector => document.querySelector(selector);
 const app = $('#app'), dialog = $('#dialog'), formContent = $('#form-content');
 const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const paths = {
+  edit:'<path d="m15 5 4 4M4 20l4-1L20 7a2.8 2.8 0 0 0-4-4L4 15z"/>',
   whatsapp:'<path d="M20.8 11.6a9 9 0 0 1-13.2 8l-5 1.4 1.4-4.8a9 9 0 1 1 16.8-4.6Z"/><path fill="currentColor" stroke="none" d="M8.4 6.6c-.7 0-1.4 1-1.4 2 0 2.4 3.6 6.8 7.4 7.3 1.4.2 2.4-.9 2.5-1.8 0-.3 0-.5-.3-.6l-2-1c-.2-.1-.4-.1-.6.2l-.8.9c-.2.2-.4.1-.6 0-1.6-.7-2.6-1.7-3.3-3-.1-.2-.1-.3.1-.5l.7-.9c.1-.2.1-.4 0-.6L9.2 7c-.1-.4-.4-.4-.8-.4Z"/>',
   home:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   users:'<circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2m1-15a3 3 0 0 1 0 6m2 3a5 5 0 0 1 3 5"/>',
@@ -29,7 +30,9 @@ const avatar = (name,id) => `<span class="avatar t${id%4}">${esc((name||'?').spl
 const labelDate = new Intl.DateTimeFormat('pt-BR',{weekday:'long',day:'numeric',month:'long',timeZone:'America/Sao_Paulo'});
 const dayFmt = new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo'});
 const timeFmt = new Intl.DateTimeFormat('pt-BR',{hour:'2-digit',minute:'2-digit',timeZone:'America/Sao_Paulo'});
-const pageHash={home:'',calendar:'#agenda',users:'#alunos',plans:'#planos',ranking:'#ranking',link:'#integracoes',directory:'#unidades'};
+const pageHash={home:'',calendar:'#agenda',users:'#alunos',plans:'#planos',ranking:'#ranking',link:'#integracoes',directory:'#unidades',subscription:'#meu-plano'};
+const hasModule=key=>state.modules.some(m=>m.key===key);
+const moduleTitle=key=>esc(state.modules.find(m=>m.key===key)?.name??pageNames[key]);
 let state, unit = unitPref, page=Object.keys(pageHash).find(key=>pageHash[key]===location.hash)||'home', filter='all', search='', noticeTimer, version=0;
 async function api(path,body,params={}) {
   const url = new URL('/api/'+path,location.origin);
@@ -59,14 +62,14 @@ function notice(message) {
 function dayVisits() {const today=dayFmt.format(Date.now());return state.visits.filter(v=>dayFmt.format(v.at)===today);}
 const isPending = v => !['confirmed','expired','reversed','student_deleted'].includes(v.status);
 function visitRow(v) {
-  const action=v.status==='registration' ? btn('register:'+v.id,'Vincular','small') : v.status==='presence' ? btn('presence:'+v.id,'Registrar presença','small') : reversalButton(v);
+  const action=v.status==='registration' && hasModule('users') ? btn('register:'+v.id,'Vincular','small') : v.status==='presence' && hasModule('link') ? btn('presence:'+v.id,'Registrar presença','small') : reversalButton(v);
   return `<tr><td><div class="person">${avatar(v.name,v.id)}${esc(v.name||v.member)}</div></td><td>${providerTag(v.provider)}${v.provider!=='Particular'?`<small class="visit-origin">${v.environment==='sandbox'?'Homologação':v.outcome?'Via API':'Simulação'}</small>`:''}</td><td class="time">${timeFmt.format(v.at)}</td><td><span class="badge ${v.status}">${icon(v.confirmed?'check':'clock')}${statusNames[v.status]}</span></td><td>${action}</td></tr>`;
 }
 function dashboard() {
   const visits=dayVisits(), open=visits.filter(isPending);
   const rows=filter==='pending'?open:visits;
   const date=labelDate.format(new Date());
-  return `<div class="heading"><div><p class="date">${icon('calendar')}${esc(date[0].toUpperCase()+date.slice(1))}</p><h1>Painel de hoje</h1></div><div class="actions">${btn('pilot-shift','Roteiro do turno','small')}${btn('court','Registrar chegada','primary','plus')}</div></div>
+  return `<div class="heading"><div><p class="date">${icon('calendar')}${esc(date[0].toUpperCase()+date.slice(1))}</p><h1>Painel de hoje</h1></div><div class="actions">${btn('pilot-shift','Roteiro do turno','small')}${hasModule('plans') || hasModule('link')?btn('court','Registrar chegada','primary','plus'):''}</div></div>
   <section class="metrics" aria-label="Resumo do dia">
   <div class="metric hero"><div class="track"></div><div class="metric-label">${icon('check')}Check-ins confirmados</div><div><strong class="number">${visits.filter(v=>v.confirmed).length}</strong><small>de ${visits.length} entradas hoje</small></div></div>
   <div class="metric"><div class="metric-label">${icon('clock')}Pendências</div><div><strong class="number">${open.length}</strong><small>Aguardando resolução</small></div></div>
@@ -140,7 +143,7 @@ function rankingPage() {
   const rows=state.ranking[rankMonth]||[];
   const total=rows.reduce((sum,row)=>sum+row.count,0);
   const monthTitle=new Intl.DateTimeFormat('pt-BR',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(rankMonth+'-01T12:00:00Z'));
-  return `<div class="heading rank-heading"><div><h1>Ranking mensal</h1><p class="sub">Frequência nas aulas particulares de ${esc(state.unit.name)}.</p></div>
+  return `<div class="heading rank-heading"><div><h1>${moduleTitle('ranking')}</h1><p class="sub">Frequência nas aulas particulares de ${esc(state.unit.name)}.</p></div>
     <label>Mês de referência<input id="rank-month" type="month" value="${esc(rankMonth)}" max="${rankMonthFormat.format(Date.now())}"></label></div>
     <section class="panel"><div class="panel-head"><h2 class="month-title">${esc(monthTitle)}</h2><span class="sub">${total} ${total===1?'presença confirmada':'presenças confirmadas'}</span></div>
     ${rows.length?`<table class="ranking-table"><thead><tr><th>Posição</th><th>Aluno</th><th>Presenças</th></tr></thead><tbody>${rows.map(r=>`<tr>
@@ -149,14 +152,14 @@ function rankingPage() {
       <td>${r.count}</td></tr>`).join('')}</tbody></table>`:'<p class="empty">Nenhuma presença particular confirmada neste mês.</p>'}</section>`;
 }
 function reversalButton(visit) {
-  return visit.provider==='Particular' && visit.status==='confirmed' ? btn('reverse:'+visit.id,'Estornar','small') : '';
+  return hasModule('plans') && visit.provider==='Particular' && visit.status==='confirmed' ? btn('reverse:'+visit.id,'Estornar','small') : '';
 }
 function rankDetail(id) {
   const s=state.students.find(student=>student.id===id);
   const visits=state.visits.filter(v=>v.student_id===id && v.provider==='Particular' &&
     v.status==='confirmed' && rankMonthFormat.format(v.at)===rankMonth);
-  modal(esc(s?.name||'Aluno excluído'),`<section class="student-profile"><div><h3>Presenças particulares do mês</h3><ul class="visit-history">${visits.map(v=>
-    `<li><span>${dayFmt.format(v.at)} · ${timeFmt.format(v.at)}</span>${reversalButton(v)}</li>`).join('')}</ul></div>${s?btn('profile:'+id,'Abrir ficha do aluno','small'):''}</section>`);
+  modal(esc(s?.name||visits[0]?.name||'Aluno excluído'),`<section class="student-profile"><div><h3>Presenças particulares do mês</h3><ul class="visit-history">${visits.map(v=>
+    `<li><span>${dayFmt.format(v.at)} · ${timeFmt.format(v.at)}</span>${reversalButton(v)}</li>`).join('')}</ul></div>${s && hasModule('users')?btn('profile:'+id,'Abrir ficha do aluno','small'):''}</section>`);
 }
 function reverseDialog(id) {
   const v=state.visits.find(visit=>visit.id===id);
@@ -226,11 +229,11 @@ function resolveRegistration(v) {
   });
 }
 function students() {
-  return `<div class="heading"><div><h1>Alunos</h1><p class="sub">${state.students.length} cadastros na unidade</p></div><div class="actions">${state.unit.enrollment?btn('new','Cadastrar aluno','primary','plus'):''}</div></div>
+  return `<div class="heading"><div><h1>${moduleTitle('users')}</h1><p class="sub">${state.students.length} cadastros na unidade</p></div><div class="actions">${state.unit.enrollment?btn('new','Cadastrar aluno','primary','plus'):''}</div></div>
   <section class="panel"><div class="panel-head"><h2>Alunos cadastrados</h2><input class="search" id="search" aria-label="Buscar aluno" placeholder="Nome ou identificador" value="${esc(search)}"></div><div class="table-wrap" id="student-rows">${studentRows()}</div><div class="enroll"><strong>Novos cadastros ${state.unit.enrollment?'abertos':'pausados'}</strong>${state.unit.enrollment?btn('invite','Link de convite','small','link'):''}${canAdmin()?btn('enrollment',state.unit.enrollment?'Pausar novos cadastros':'Abrir novos cadastros','small'):''}</div></section>`;
 }
 function connections() {
-  return `<div class="heading"><div><h1>Integrações</h1><p class="sub">Receba os check-ins e valide as chegadas à quadra.</p></div></div>
+  return `<div class="heading"><div><h1>${moduleTitle('link')}</h1><p class="sub">Receba os check-ins e valide as chegadas à quadra.</p></div></div>
     <div class="cards">${state.connections.map(c=>`<article class="card integration-card">${providerTag(c.provider)}
     <h2>${c.ready?(c.sandbox?'Conectada em homologação':'Conexão configurada'):c.configured?'Pronta para configurar':c.provider==='TotalPass' && state.role==='admin'?'Configuração do servidor pendente':'Aguardando credenciamento'}</h2>
     <p class="sub">${c.provider==='TotalPass'?'Conecte a unidade com a chave gerada no portal TotalPass.':'Vincule a academia pelo Gym ID liberado pelo Wellhub.'}</p>
@@ -309,7 +312,7 @@ function plansPage() {
       <h2>${esc(p.name)}</h2><p class="plan-price">${money(p.price_cents)}</p><p class="sub">${monthly?'Um mês de acesso':p.lessons===1?'Uma aula':p.lessons+' aulas por pacote'}</p>
       <div class="plan-foot"><small>${subscribers} ${subscribers===1?'aluno ativo':'alunos ativos'}</small>${manage?btn('assign:'+p.id,'Vincular aluno','small'):''}</div></article>`;
   }).join('');
-  return `<div class="heading"><div><h1>Planos</h1><p class="sub">Planos particulares de ${esc(state.unit.name)}.</p></div>${manage?btn('createplan','Criar plano','primary','plus'):''}</div>
+  return `<div class="heading"><div><h1>${moduleTitle('plans')}</h1><p class="sub">Planos particulares de ${esc(state.unit.name)}.</p></div>${manage?btn('createplan','Criar plano','primary','plus'):''}</div>
     ${cards?`<section class="cards plan-grid" aria-label="Planos da unidade">${cards}</section>`:'<div class="panel empty">Nenhum plano cadastrado nesta unidade.</div>'}`;
 }
 function planDialog() {
@@ -365,7 +368,7 @@ function authDialog(mode,inviteCode='') {
   dialog.querySelector('form').onsubmit=submit(async data=>{
     if(inviteCode&&!recover)data.code=inviteCode;
     const result=await api('auth/'+mode,data);
-    unit=result.unit;localStorage.setItem('pista.unit',unit);page=location.hash==='#agenda'?'calendar':location.hash==='#unidades'?'directory':'plans';search='';filter='all';
+    unit=result.unit;localStorage.setItem('pista.unit',unit);page=Object.keys(pageHash).find(key=>pageHash[key]===location.hash)||'home';search='';filter='all';
     if(inviteCode&&!recover)history.replaceState(null,'','/');
     await refresh(true);
     dialog.close();
@@ -388,19 +391,44 @@ function addUnitDialog(){
 }
 let activeCustomer=null;
 const platformCycles={monthly:'Mensal',annual:'Anual'};
-let platformCatalog=[];
+let platformCatalog=[], platformModules=[];
+const moduleIcons={calendar:'Calendário',users:'Pessoas',plans:'Cartão',ranking:'Gráfico',link:'Conexão',directory:'Unidade',pulse:'Atividade',clock:'Relógio',pin:'Local',check:'Confirmação'};
+function reaisToCents(value){
+  const text=value.trim().replace(',','.');
+  if(!text)return null;
+  if(!/^\d+(?:\.\d{1,2})?$/.test(text))throw new Error('Informe o valor em reais, por exemplo 19,90.');
+  return Math.round(Number(text)*100);
+}
 function platformTrial(days){return days===0?'Sem teste grátis':days+(days===1?' dia':' dias')+' de teste grátis';}
 async function loadPlatformPlans(target){
   try{
-    const {plans}=await api('admin/plans');
+    const {plans,modules}=await api('admin/plans');
     if(!target.isConnected)return;
-    platformCatalog=plans;
+    platformCatalog=plans;platformModules=modules;
     target.innerHTML=`<div class="heading"><h1>Planos da plataforma</h1>${btn('new-platform-plan','Criar plano','primary','plus')}</div>
       ${plans.length?`<section class="cards plan-grid">${plans.map(p=>`<article class="card plan-card"><h2>${esc(p.name)}</h2>
       ${Object.entries(platformCycles).filter(([cycle])=>p[cycle+'_cents']!==null).map(([cycle,label])=>`<p>${label} · <strong>${money(p[cycle+'_cents'])}</strong></p>`).join('')}
+      <p class="sub">${p.modules.length?modules.filter(m=>p.modules.includes(m.key)).map(m=>esc(m.name)).join(' · '):'Nenhum módulo incluído'}</p>
       <div class="plan-foot"><small>${platformTrial(p.trial_days)}</small>${btn('edit-platform-plan:'+p.id,'Editar plano','small')}</div></article>`).join('')}</section>`
-      :'<div class="panel empty">Nenhum plano cadastrado.</div>'}`;
+      :'<div class="panel empty">Nenhum plano cadastrado.</div>'}
+      <section class="panel module-section"><div class="panel-head"><div><h2>Módulos</h2><p class="sub">Defina a disponibilidade e o preço mensal de cada adicional.</p></div></div>
+      <ul class="module-list">${modules.map(m=>`<li><span class="module-icon">${icon(m.icon)}</span><div class="module-name"><strong>${esc(m.name)}</strong><small>${money(m.price_cents)} / mês</small></div>
+      <span class="badge ${m.enabled?'confirmed':'paused'}">${m.enabled?'Ativo':'Desativado'}</span>
+      <button type="button" class="btn small" data-action="edit-module:${m.key}" aria-label="Editar módulo ${esc(m.name)}" title="Editar módulo">${icon('edit')}</button></li>`).join('')}</ul></section>`;
   }catch(err){if(target.isConnected)target.innerHTML=`<p class="empty" role="alert">${esc(err.message)} ${btn('reload-directory','Tentar novamente','small')}</p>`;}
+}
+function moduleDialog(key){
+  const m=platformModules.find(item=>item.key===key);
+  if(!m)return;
+  modal('Editar módulo',form(`<label>Nome<input required maxlength="80" name="name" value="${esc(m.name)}"></label>
+    <label>Ícone<select name="icon" aria-label="Ícone">${Object.entries(moduleIcons).map(([key,label])=>`<option value="${key}" ${key===m.icon?'selected':''}>${label}</option>`).join('')}</select></label>
+    <label>Valor adicional mensal (R$)<input required name="price" inputmode="decimal" value="${(m.price_cents/100).toFixed(2).replace('.',',')}"></label>
+    <label class="check"><input type="checkbox" name="enabled" ${m.enabled?'checked':''}>Módulo ativo na plataforma</label>
+    <p class="sub">Desativar suspende o acesso em todas as contas, inclusive nas que já contrataram o módulo.</p>`,'Salvar módulo'));
+  dialog.querySelector('form').onsubmit=submit(async data=>{
+    await api('admin/modules/'+key,{name:data.name,icon:data.icon,price_cents:reaisToCents(data.price),enabled:data.enabled==='on'});
+    dialog.close();render();notice('Módulo atualizado.');
+  });
 }
 function platformPlanDialog(id){
   const plan=id?platformCatalog.find(p=>p.id===Number(id)):null;
@@ -412,15 +440,12 @@ function platformPlanDialog(id){
   modal(plan?'Editar plano da plataforma':'Criar plano da plataforma',form(`<label>Nome do plano<input name="name" required maxlength="80" value="${esc(plan?.name??'')}"></label>
     <p class="sub">Informe o valor total de cada período oferecido. Deixe em branco o período que deseja omitir.</p>${prices}
     <label>Dias de teste grátis<input name="days" type="number" min="0" max="9999" step="1" value="${plan?.trial_days??0}"></label>
+    <fieldset class="roster module-choices"><legend>Módulos incluídos no preço</legend>${platformModules.map(m=>`<label class="check"><input type="checkbox" name="modules" value="${m.key}" ${plan?.modules.includes(m.key)?'checked':''}>${icon(m.icon)}${esc(m.name)}${m.enabled?'':' (desativado)'}</label>`).join('')}</fieldset>
+    <p class="sub">Os módulos ativos que ficarem de fora poderão ser contratados separadamente.</p>
     ${plan?'<p class="sub">Alterações de preço e teste valem para novos vínculos.</p>':''}`,'Salvar plano'));
   dialog.querySelector('form').onsubmit=submit(async data=>{
-    function cents(value){
-      const text=value.trim().replace(',','.');
-      if(!text)return null;
-      if(!/^\d+(?:\.\d{1,2})?$/.test(text))throw new Error('Informe os valores em reais, por exemplo 99,90.');
-      return Math.round(Number(text)*100);
-    }
-    await api('admin/plans'+(plan?'/'+plan.id:''),{name:data.name,monthly_cents:cents(data.monthly),annual_cents:cents(data.annual),trial_days:Number(data.days)});
+    const modules=new FormData(dialog.querySelector('form')).getAll('modules');
+    await api('admin/plans'+(plan?'/'+plan.id:''),{name:data.name,monthly_cents:reaisToCents(data.monthly),annual_cents:reaisToCents(data.annual),trial_days:Number(data.days),modules});
     dialog.close();render();notice('Plano salvo.');
   });
 }
@@ -592,7 +617,7 @@ let agendaVersion=0, agendaSources=[];
 const bookingLabels=new Map(Object.entries({active:'Ativa',confirmed:'Confirmada',requested:'Solicitada',pending:'Pendente',cancelled:'Cancelada',late_cancelled:'Cancelada fora do prazo',expired:'Expirada',rejected:'Recusada'}));
 function agendaPage(){
   agendaSources=[];
-  return `<div class="heading"><div><h1>Agenda</h1><p class="sub">Reservas dos aplicativos parceiros, no horário de São Paulo.</p></div></div>
+  return `<div class="heading"><div><h1>${moduleTitle('calendar')}</h1><p class="sub">Reservas dos aplicativos parceiros, no horário de São Paulo.</p></div></div>
     <section class="panel"><div class="panel-head"><h2>Reservas da semana</h2><div class="actions">
     <label class="agenda-date">A partir de <input id="agenda-from" type="date" value="${esc(agendaFrom)}"></label>${btn('agenda-refresh','Atualizar','small')}</div></div>
     <div id="agenda-rows" aria-live="polite"><p class="empty">Buscando reservas…</p></div></section>
@@ -651,13 +676,47 @@ function bookingDialog(provider){
     else notice(well?'Recebimento habilitado.':'Agenda TotalPass conectada.');
   });
 }
+function subscriptionPage(){
+  const {assignment,catalog}=state.subscription;
+  if(!assignment)return '<div class="heading"><h1>Meu plano</h1></div><section class="card"><h2>Conta sem plano vinculado</h2><p class="sub">Solicite o vínculo de um plano à administração do fithook para contratar módulos adicionais.</p></section>';
+  const included=catalog.filter(m=>m.enabled && m.included), extras=catalog.filter(m=>m.extra_cents!==null);
+  const offers=catalog.filter(m=>m.enabled && !m.included && m.extra_cents===null);
+  const extraTotal=extras.reduce((total,m)=>total+(m.enabled?m.extra_cents:0),0);
+  function section(title,items,kind,empty){
+    return `<section class="panel module-section"><div class="panel-head"><h2>${title}</h2></div>${items.length?`<ul class="module-list">${items.map(m=>`<li><span class="module-icon">${icon(m.icon)}</span><div class="module-name"><strong>${esc(m.name)}</strong>
+      ${kind==='included'?'':`<small>${m.enabled?money(m.extra_cents??m.price_cents)+' / mês':'Suspenso na plataforma'}</small>`}</div>
+      ${kind==='offer'?btn('subscribe-module:'+m.key,'Contratar','small primary'):kind==='extra'?btn('cancel-module:'+m.key,'Cancelar','small'):''}</li>`).join('')}</ul>`:`<p class="sub module-empty">${empty}</p>`}</section>`;
+  }
+  return `<div class="heading"><h1>Meu plano</h1></div><section class="card"><h2>${esc(assignment.name)}</h2><p><strong>${money(assignment.price_cents)}</strong> / ${assignment.cycle==='monthly'?'mês':'ano'}</p>
+    ${extras.length?`<p>Adicionais ativos · ${money(extraTotal)} / mês</p>`:''}</section>
+    ${section('Incluídos no plano',included,'included','Nenhum módulo ativo incluído.')}
+    ${extras.length?section('Adicionais contratados',extras,'extra',''):''}
+    ${section('Módulos disponíveis para contratar',offers,'offer','Todos os módulos disponíveis já fazem parte da sua conta.')}`;
+}
+function extraDialog(key,cancel){
+  const m=state.subscription?.catalog.find(item=>item.key===key);
+  if(!m)return;
+  const selectedUnit=unit;
+  modal(cancel?'Cancelar adicional':'Contratar adicional',form(`<p><strong>${esc(m.name)}</strong> · ${money(m.extra_cents??m.price_cents)} por mês</p>
+    <p class="sub">${cancel?'O acesso será removido de todas as unidades da conta. Os dados serão preservados.':'O módulo ficará disponível em todas as unidades desta conta assim que você confirmar. A contratação é registrada sem débito automático.'}</p>`,cancel?'Confirmar cancelamento':'Confirmar contratação'));
+  dialog.querySelector('form').onsubmit=submit(async()=>{
+    if(unit!==selectedUnit)throw new Error('A unidade mudou. Abra o módulo novamente.');
+    await mutate('module-extra',{module:key,action:cancel?'cancel':'subscribe',price_cents:m.price_cents});
+    dialog.close();notice(cancel?'Adicional cancelado.':'Módulo disponível para a conta.');
+  });
+}
 function render() {
   if(state.account?.superadmin){platformPanel();return;}
-  const pages=pageNames;
-  if(page==='directory' && !state.account?.superadmin)page='home';
+  const pages={home:pageNames.home};
+  for(const key of Object.keys(pageNames)){
+    const m=state.modules.find(item=>item.key===key);
+    if(m)pages[key]=m.name;
+  }
+  if(state.subscription)pages.subscription='Meu plano';
+  if(!Object.hasOwn(pages,page)){page='home';history.replaceState(null,'',location.pathname+location.search);}
   const unitOptions=state.units.map(u=>`<option value="${u.id}" ${u.id===unit?'selected':''}>${esc(u.name)}</option>`).join('');
-  app.innerHTML=`<div class="layout"><aside class="rail">${brand}<nav class="nav" aria-label="Navegação principal">${Object.entries(pages).map(([key,label])=>`<button data-page="${key}" class="${page===key?'active':''}" ${page===key?'aria-current="page"':''}>${icon(key)}${label}</button>`).join('')}</nav><div class="railfoot"><span class="avatar">${icon('users')}</span><div>${esc(state.account?.name||'Recepção')}<small>${roleNames[state.role]}</small></div></div></aside>
-  <main class="main"><header class="top"><label class="unit">${icon('pin')}<select id="unit" aria-label="Selecionar unidade">${unitOptions}${state.account?.customer?'<option value="add">＋ Adicionar unidade</option>':''}</select></label><div class="tools">${state.account?btn('account','Minha conta','small'):'<span class="demo"><i></i>Demonstração</span>'+btn('login','Entrar','small')}</div></header><div class="content">${page==='home'?dashboard():page==='calendar'?agendaPage():page==='users'?students():page==='plans'?plansPage():page==='ranking'?rankingPage():connections()}</div></main></div>`;
+  app.innerHTML=`<div class="layout"><aside class="rail">${brand}<nav class="nav" aria-label="Navegação principal">${Object.entries(pages).map(([key,label])=>`<button data-page="${key}" class="${page===key?'active':''}" ${page===key?'aria-current="page"':''}>${icon(state.modules.find(m=>m.key===key)?.icon??(key==='subscription'?'plans':key))}${esc(label)}</button>`).join('')}</nav><div class="railfoot"><span class="avatar">${icon('users')}</span><div>${esc(state.account?.name||'Recepção')}<small>${roleNames[state.role]}</small></div></div></aside>
+  <main class="main"><header class="top"><label class="unit">${icon('pin')}<select id="unit" aria-label="Selecionar unidade">${unitOptions}${state.account?.customer?'<option value="add">＋ Adicionar unidade</option>':''}</select></label><div class="tools">${state.account?btn('account','Minha conta','small'):'<span class="demo"><i></i>Demonstração</span>'+btn('login','Entrar','small')}</div></header><div class="content">${page==='home'?dashboard():page==='calendar'?agendaPage():page==='users'?students():page==='plans'?plansPage():page==='ranking'?rankingPage():page==='subscription'?subscriptionPage():connections()}</div></main></div>`;
   if(page==='calendar')loadAgenda();
 }
 const selectProvider = (value,privateOption=false) => `<label>Operadora<select name="provider">${(privateOption?['Particular','TotalPass','Wellhub']:['TotalPass','Wellhub']).map(p=>`<option ${p===value?'selected':''}>${p}</option>`).join('')}</select></label>`;
@@ -693,7 +752,7 @@ function openCourt() {
   modal('Registrar chegada',form(`<label>Buscar aluno<input type="search" name="query" placeholder="Digite o nome" autocomplete="off" autofocus></label>
     <fieldset class="roster"><legend>Alunos da unidade</legend><div class="roster-options"></div></fieldset>
     <label class="source-field" hidden>Registrar por<select name="source"></select></label>
-    <p class="court-detail" aria-live="polite"></p>`, 'Confirmar presença') + btn('first-visit','Simular primeira visita','court-secondary'));
+    <p class="court-detail" aria-live="polite"></p>`, 'Confirmar presença') + (hasModule('link')?btn('first-visit','Simular primeira visita','court-secondary'):''));
   const f = dialog.querySelector('form'), options = f.querySelector('.roster-options');
   const event = crypto.randomUUID();
   const selected = () => state.students.find(s => s.id === Number(options.querySelector(':checked')?.value));
@@ -702,14 +761,14 @@ function openCourt() {
   const pendingVisit=s=>state.visits.find(v=>v.student_id===s.id && v.provider===source.value && v.status==='presence' && (!channel()?.ready || v.outcome));
   const usePrivate=()=>source.value==='Particular';
   function selectSource(){
-    const s=selected(), origins=s?studentOrigins(s):[];
+    const s=selected(), origins=s?studentOrigins(s).filter(p=>hasModule(p==='Particular'?'plans':'link')):[];
     source.innerHTML=origins.map(p=>`<option>${p}</option>`).join('');
     f.querySelector('.source-field').hidden=origins.length<2;
     detail();
   }
   function detail() {
     const s = selected();
-    const active = s && (usePrivate() ? s.plan_active : channel()?.ready ? !!pendingVisit(s) : channel()?.enabled);
+    const active = s && source.value && (usePrivate() ? s.plan_active : channel()?.ready ? !!pendingVisit(s) : channel()?.enabled);
     f.querySelector('button[type=submit]').disabled = !active;
     let message = 'Escolha um aluno para registrar a chegada.';
     if (!options.childElementCount) message = 'Nenhum aluno encontrado. Você pode simular uma primeira visita.';
@@ -762,6 +821,8 @@ document.addEventListener('click',async e=>{
     if(action==='reload-directory'){render();return;}
     if(action==='go-platform-plans'){dialog.close();location.hash='planos-saas';return;}
     if(action==='new-platform-plan' || action==='edit-platform-plan'){platformPlanDialog(arg);return;}
+    if(action==='edit-module'){moduleDialog(arg);return;}
+    if(action==='subscribe-module' || action==='cancel-module'){extraDialog(arg,action==='cancel-module');return;}
     if(action==='assign-platform-plan'){await assignPlatformPlan();return;}
     if(action==='customer-password'){customerPassword();return;}
     if(['platform-connect','platform-disconnect','platform-gym'].includes(action)){platformConnection(action,arg);return;}
@@ -891,7 +952,7 @@ async function init(){
   setInterval(()=>{
     if(!state || document.hidden || dialog.open || app.inert)return;
     if(page==='calendar')loadAgenda();
-    if(['home','ranking'].includes(page) && !app.contains(document.activeElement))refresh(true).catch(()=>notice('Sem conexão com o painel.'));
+    if(!state.account?.superadmin && !app.contains(document.activeElement))refresh(page==='home' || page==='ranking').catch(()=>notice('Sem conexão com o painel.'));
   },15000);
 }
 init().catch(err=>{app.innerHTML=`<p class="loading" role="alert">${esc(err.message)} <a href="/">Voltar ao painel</a></p>`;});

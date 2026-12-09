@@ -33,7 +33,7 @@ export function createBookingTables(db) {
   `);
 }
 
-export function setupBookings({one,query,run,transaction}, env=process.env, request=httpsRequest) {
+export function setupBookings({one,query,run,transaction,requireModule}, env=process.env, request=httpsRequest) {
   const origin=env.PISTA_WEBHOOK_ORIGIN || '';
   const secret=env.PISTA_WEBHOOK_SECRET?.trim() || '';
   const partner=env.PISTA_TOTALPASS_PARTNER_KEY?.trim();
@@ -173,6 +173,7 @@ export function setupBookings({one,query,run,transaction}, env=process.env, requ
     try {data=JSON.parse(raw);} catch {throw failure(400,'Formato da reserva inválido.');}
     if (tp) {
       const slot=data?.slot, starts=timestamp(slot?.date);
+      requireModule?.(unit,'calendar');
       if (!Number.isFinite(starts)) throw failure(400,'Data da reserva inválida.');
       save(unit,provider,{id:clean(slot.id),person:clean(data.user?.name),title:clean(data.event?.title),starts,status:totalStatus(slot.status),updated:Date.now()});
       return;
@@ -183,6 +184,7 @@ export function setupBookings({one,query,run,transaction}, env=process.env, requ
     const row=one("SELECT unit FROM booking_sources WHERE provider='Wellhub' AND identity=? AND ready=1",wellIdentity(slot.gym_id));
     if (!row || String(gyms.get(row.unit))!==String(slot.gym_id)) throw failure(403,'Agenda Wellhub sem vínculo com esta unidade.');
     unit=row.unit;
+    requireModule?.(unit,'calendar');
     const entry={id:clean(slot.booking_number),person:clean(event.user?.name),title:'',starts:null,status,
       updated:event.timestamp<1e12?event.timestamp*1000:event.timestamp};
     transaction(()=>{
@@ -204,6 +206,7 @@ export function setupBookings({one,query,run,transaction}, env=process.env, requ
       for (const job of jobs) {
         const key=[job.unit,job.provider,job.reference];
         try {
+          requireModule?.(job.unit,'calendar');
           if (String(gyms.get(job.unit))!==job.gym || binding(job.unit,'Wellhub')?.identity!==wellIdentity(job.gym))
             throw new Error('Vínculo indisponível.');
           const base=wellApi+'/booking/v1/gyms/'+job.gym+'/classes/'+job.class_id;

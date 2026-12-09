@@ -14,7 +14,13 @@ export function createPlatformPlanTables(db) {
 
 export function setupPlatformPlans({one,query,run,field,reject,transaction}) {
   function list(){
-    return query('SELECT * FROM platform_plans ORDER BY name,id');
+    const items=query('SELECT plan,module FROM platform_plan_modules ORDER BY module');
+    return query('SELECT * FROM platform_plans ORDER BY is_base DESC,name,id').map(plan=>({...plan,
+      modules:items.filter(item=>item.plan===plan.id).map(item=>item.module)}));
+  }
+  function removeBundledExtras(){
+    run(`DELETE FROM customer_module_extras AS x WHERE EXISTS(SELECT 1 FROM customer_plan_assignments a
+      JOIN platform_plan_modules pm ON pm.plan=a.plan AND pm.module=x.module WHERE a.customer=x.customer)`);
   }
   function save(id,body){
     const name=field(body.name), monthly=body.monthly_cents??null, annual=body.annual_cents??null, days=body.trial_days??0;
@@ -26,8 +32,21 @@ export function setupPlatformPlans({one,query,run,field,reject,transaction}) {
     return transaction(()=>{
       if(id!==null && !one('SELECT id FROM platform_plans WHERE id=?',id))reject(404,'Plano não encontrado.');
       if(one('SELECT id FROM platform_plans WHERE name=? AND id<>?',name,id??0))reject(409,'Já existe um plano com esse nome.');
-      if(id===null)return Number(run('INSERT INTO platform_plans(name,monthly_cents,annual_cents,trial_days) VALUES(?,?,?,?)',name,monthly,annual,days).lastInsertRowid);
-      run('UPDATE platform_plans SET name=?,monthly_cents=?,annual_cents=?,trial_days=? WHERE id=?',name,monthly,annual,days,id);
+      if(id===null){
+        id=Number(run('INSERT INTO platform_plans(name,monthly_cents,annual_cents,trial_days) VALUES(?,?,?,?)',name,monthly,annual,days).lastInsertRowid);
+        if(body.modules===undefined)run('INSERT INTO platform_plan_modules SELECT ?,key FROM platform_modules',id);
+      }
+      else {
+        if(monthly===null && one('SELECT is_base FROM platform_plans WHERE id=?',id).is_base)reject(400,'O plano base precisa de um valor mensal.');
+        run('UPDATE platform_plans SET name=?,monthly_cents=?,annual_cents=?,trial_days=? WHERE id=?',name,monthly,annual,days,id);
+      }
+      if(body.modules!==undefined){
+        const keys=query('SELECT key FROM platform_modules').map(m=>m.key);
+        if(!Array.isArray(body.modules) || body.modules.some(k=>!keys.includes(k)))reject(400,'Selecione módulos válidos.');
+        run('DELETE FROM platform_plan_modules WHERE plan=?',id);
+        for(const key of new Set(body.modules))run('INSERT INTO platform_plan_modules VALUES(?,?)',id,key);
+        removeBundledExtras();
+      }
       return id;
     });
   }
@@ -48,8 +67,15 @@ export function setupPlatformPlans({one,query,run,field,reject,transaction}) {
       run(`INSERT INTO customer_plan_assignments(customer,plan,cycle,price_cents,trial_ends) VALUES(?,?,?,?,?)
         ON CONFLICT(customer) DO UPDATE SET plan=excluded.plan,cycle=excluded.cycle,price_cents=excluded.price_cents`,
         customer,plan.id,body.cycle,price,trialEnd);
+      removeBundledExtras();
       return assigned(customer);
     });
   }
-  return {list,save,assigned,assign};
+  // Called inside the account signup transaction.
+  function startBase(customer){
+    const base=one('SELECT id,monthly_cents,trial_days FROM platform_plans WHERE is_base=1');
+    run("INSERT INTO customer_plan_assignments VALUES(?,?,'monthly',?,?)",customer,base.id,base.monthly_cents,
+      base.trial_days?Date.now()+base.trial_days*86400000:null);
+  }
+  return {list,save,assigned,assign,startBase};
 }

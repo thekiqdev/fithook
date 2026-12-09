@@ -39,6 +39,9 @@ test('turno fictício da JV com professor e recepção, seguido de recuperação
   const app=await start(original);servers.push(app);
   const password='senha-ficticia-do-turno';
   const owner=await app.call('auth/signup',{name:'Responsável do piloto',unitName:'JV Futevolei · Ensaio',email:'coord@example.test',password});
+  for(const module of ['plans','ranking']){
+    await app.call('module-extra',{module,action:'subscribe',price_cents:0},owner.cookie);
+  }
   async function team(role,name) {
     const invite=await app.call('team-invite',{role},owner.cookie);
     const session=await app.call('auth/signup',{name,email:role+'@example.test',password,code:invite.data.code});
