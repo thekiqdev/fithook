@@ -54,6 +54,18 @@ export function setupPlatformPlans({one,query,run,field,reject,transaction}) {
     return one(`SELECT a.plan,p.name,a.cycle,a.price_cents,a.trial_ends FROM customer_plan_assignments a
       JOIN platform_plans p ON p.id=a.plan WHERE a.customer=?`,customer)??null;
   }
+  function remove(id,expectedName){
+    return transaction(()=>{
+      const plan=one('SELECT name,is_base FROM platform_plans WHERE id=?',id);
+      if(!plan)reject(404,'Plano não encontrado.');
+      if(plan.is_base)reject(409,'O Plano Base é usado no cadastro de novas contas.');
+      if(plan.name!==expectedName)reject(409,'O plano mudou. Atualize a lista antes de excluir.');
+      if(one('SELECT 1 FROM customer_plan_assignments WHERE plan=? LIMIT 1',id))
+        reject(409,'Há contas vinculadas a este plano. Em Contas clientes, altere o plano dessas contas antes de excluir.');
+      run('DELETE FROM platform_plan_modules WHERE plan=?',id);
+      run('DELETE FROM platform_plans WHERE id=?',id);
+    });
+  }
   function assign(customer,body){
     if(!Number.isSafeInteger(body.plan) || !['annual','monthly'].includes(body.cycle))reject(400,'Selecione um plano e uma periodicidade.');
     return transaction(()=>{
@@ -77,5 +89,5 @@ export function setupPlatformPlans({one,query,run,field,reject,transaction}) {
     run("INSERT INTO customer_plan_assignments VALUES(?,?,'monthly',?,?)",customer,base.id,base.monthly_cents,
       base.trial_days?Date.now()+base.trial_days*86400000:null);
   }
-  return {list,save,assigned,assign,startBase};
+  return {list,save,remove,assigned,assign,startBase};
 }

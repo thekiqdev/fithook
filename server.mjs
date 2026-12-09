@@ -217,9 +217,14 @@ async function handle(req,res) {
     const account=accounts.accountFor(req);
     if (publicOrigin && !account) reject(401,'Entre para acessar o painel da sua unidade.');
     if (!post && url.pathname==='/api/admin/units') return json(200,{units:accounts.directory(account)});
-    const planRoute=url.pathname.match(/^\/api\/admin\/plans(?:\/([1-9]\d*))?$/);
+    const planRoute=url.pathname.match(/^\/api\/admin\/plans(?:\/([1-9]\d*)(\/delete)?)?$/);
     if(planRoute){
       accounts.requirePlatform(account);
+      if(planRoute[2]){
+        if(!post)reject(405,'Use POST para excluir o plano.');
+        platformPlans.remove(Number(planRoute[1]),body.name);
+        return json(200,{ok:true});
+      }
       if(post)return json(200,{id:platformPlans.save(planRoute[1]?Number(planRoute[1]):null,body)});
       if(!planRoute[1])return json(200,{plans:platformPlans.list(),modules:modules.list()});
       reject(404,'Endereço inexistente.');

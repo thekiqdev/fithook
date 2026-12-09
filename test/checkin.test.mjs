@@ -288,6 +288,28 @@ test('primeira visita, presença, repetição, convites e isolamento entre unida
       const another=(await platform('/'+first.id+'/plan',{plan,cycle:'monthly'})).data.assignment;
       assert.equal(another.trial_ends,null);
     });
+    await t.test('exclusão de planos exige superadmin e preserva o plano base e as contas vinculadas',async()=>{
+      const catalog=()=>write('admin/plans');
+      const base=(await catalog()).data.plans.find(p=>p.is_base);
+      const remove=(p,cookie=owner.cookie)=>request('admin/plans/'+p.id+'/delete',{name:p.name},cookie);
+      assert.equal((await remove(base)).status,409);
+      const offer={name:'Plano temporário',monthly_cents:4990,modules:['calendar','users']};
+      const plan={...offer,id:(await write('admin/plans',offer)).data.id};
+      assert.equal((await remove(plan,other.cookie)).status,403);
+      assert.equal((await remove({...plan,name:'Plano antigo'})).status,409);
+      assert.equal((await request('admin/plans/'+plan.id+'/delete',null,owner.cookie)).status,405);
+      const path='/'+second.id+'/plan';
+      const original=(await platform('/'+second.id)).data.assignment;
+      const linked=(await platform(path,{plan:plan.id,cycle:'monthly'})).data.assignment;
+      assert.equal((await remove(plan)).status,409);
+      assert.deepEqual((await platform('/'+second.id)).data.assignment,linked);
+      assert.deepEqual((await catalog()).data.plans.find(p=>p.id===plan.id).modules,offer.modules);
+      await platform(path,{plan:original.plan,cycle:original.cycle});
+      assert.equal((await remove(plan)).status,200);
+      assert.equal((await remove(plan)).status,404);
+      assert.ok(!(await catalog()).data.plans.some(p=>p.id===plan.id));
+      assert.equal((await platform(path,{plan:plan.id,cycle:'monthly'})).status,404);
+    });
     const root=(await request('state?scope=platform',null,owner.cookie)).data;
     assert.equal(root.role,'platform');assert.equal(root.unit,null);assert.equal(root.visits,undefined);
     const managed=await platform('/'+second.id+'/units',{name:'Praia',requestId:'admin-praia'});

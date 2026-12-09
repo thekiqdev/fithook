@@ -409,7 +409,7 @@ async function loadPlatformPlans(target){
       ${plans.length?`<section class="cards plan-grid">${plans.map(p=>`<article class="card plan-card"><h2>${esc(p.name)}</h2>
       ${Object.entries(platformCycles).filter(([cycle])=>p[cycle+'_cents']!==null).map(([cycle,label])=>`<p>${label} · <strong>${money(p[cycle+'_cents'])}</strong></p>`).join('')}
       <p class="sub">${p.modules.length?modules.filter(m=>p.modules.includes(m.key)).map(m=>esc(m.name)).join(' · '):'Nenhum módulo incluído'}</p>
-      <div class="plan-foot"><small>${platformTrial(p.trial_days)}</small>${btn('edit-platform-plan:'+p.id,'Editar plano','small')}</div></article>`).join('')}</section>`
+      <div class="plan-foot plan-catalog-foot"><small>${platformTrial(p.trial_days)}</small><div class="actions">${btn('edit-platform-plan:'+p.id,'Editar plano','small')}${p.is_base?'':btn('delete-platform-plan:'+p.id,'Excluir','small danger')}</div></div></article>`).join('')}</section>`
       :'<div class="panel empty">Nenhum plano cadastrado.</div>'}
       <section class="panel module-section"><div class="panel-head"><div><h2>Módulos</h2><p class="sub">Defina a disponibilidade e o preço mensal de cada adicional.</p></div></div>
       <ul class="module-list">${modules.map(m=>`<li><span class="module-icon">${icon(m.icon)}</span><div class="module-name"><strong>${esc(m.name)}</strong><small>${money(m.price_cents)} / mês</small></div>
@@ -447,6 +447,16 @@ function platformPlanDialog(id){
     const modules=new FormData(dialog.querySelector('form')).getAll('modules');
     await api('admin/plans'+(plan?'/'+plan.id:''),{name:data.name,monthly_cents:reaisToCents(data.monthly),annual_cents:reaisToCents(data.annual),trial_days:Number(data.days),modules});
     dialog.close();render();notice('Plano salvo.');
+  });
+}
+function deletePlatformPlanDialog(id){
+  const plan=platformCatalog.find(p=>p.id===Number(id));
+  if(!plan || plan.is_base)return;
+  modal('Excluir plano?',`<form><p>Você quer excluir <strong>${esc(plan.name)}</strong> do catálogo? Essa ação é definitiva.</p>
+    <p class="error" role="alert"></p><div class="actions">${btn('close','Cancelar')}<button type="submit" class="btn danger">Excluir plano</button></div></form>`);
+  dialog.querySelector('form').onsubmit=submit(async()=>{
+    await api('admin/plans/'+plan.id+'/delete',{name:plan.name});
+    dialog.close();render();notice('Plano excluído.');
   });
 }
 function accountPlanSection(assignment){
@@ -821,6 +831,7 @@ document.addEventListener('click',async e=>{
     if(action==='reload-directory'){render();return;}
     if(action==='go-platform-plans'){dialog.close();location.hash='planos-saas';return;}
     if(action==='new-platform-plan' || action==='edit-platform-plan'){platformPlanDialog(arg);return;}
+    if(action==='delete-platform-plan'){deletePlatformPlanDialog(arg);return;}
     if(action==='edit-module'){moduleDialog(arg);return;}
     if(action==='subscribe-module' || action==='cancel-module'){extraDialog(arg,action==='cancel-module');return;}
     if(action==='assign-platform-plan'){await assignPlatformPlan();return;}
