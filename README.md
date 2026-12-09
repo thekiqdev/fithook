@@ -53,7 +53,9 @@ Para abrir outra unidade com a mesma conta, clique no nome da unidade no topo e 
 
 ### Superadmin da plataforma
 
-O superadmin entra em **Contas clientes**. A lista mostra o negócio, o titular, o e-mail e a quantidade de unidades. Selecione uma conta para editar seu nome, adicionar ou renomear unidades e consultar os vínculos de check-in e agenda de cada unidade na TotalPass e no Wellhub. O cliente configura as credenciais no painel da respectiva unidade. Contas anteriores são agrupadas pelo titular original. Os convites de professor e recepção concedem acesso operacional às unidades escolhidas.
+O superadmin entra em **Contas clientes**. Selecione uma conta para editar o nome do negócio, o nome do responsável e o e-mail de login, adicionar ou renomear unidades e gerenciar suas integrações. **Alterar senha** encerra as sessões do titular e exibe um novo código de recuperação para entregar a ele. Alterar o e-mail também encerra as sessões. Logins com privilégio de plataforma têm suas credenciais protegidas neste painel.
+
+Dentro de cada unidade, **Vincular** e **Desvincular** atuam sobre o canal escolhido, check-in ou agenda. Para a TotalPass, informe a chave da unidade. O fithook verifica o destino cadastrado antes de solicitar a remoção do webhook correspondente. Para o Wellhub, o superadmin pode informar o Gym ID pelo painel. O valor é salvo por ambiente e tem prioridade sobre o valor padrão de `PISTA_WELLHUB_UNITS`. A desvinculação interrompe o recebimento no fithook. O encaminhamento externo é ajustado com o Wellhub. O histórico das reservas e visitas é preservado. [Webhook de check-in da TotalPass](https://dev.totalpass.com/reference/delete_partner-webhook-delete-type) · [Webhook de reservas da TotalPass](https://dev.totalpass.com/reference/delete_partner-webhook)
 
 Para habilitar o acesso, execute o comando abaixo na **shell do backend** do ambiente desejado.
 

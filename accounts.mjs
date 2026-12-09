@@ -72,15 +72,34 @@ export function setupAccounts({one,run,query,field,reject,transaction,createUnit
       LEFT JOIN unit_registrations r ON r.account=c.owner WHERE c.internal=0 GROUP BY c.owner ORDER BY c.name COLLATE NOCASE,c.owner`);
   }
   function customer(id) {
-    const row=one('SELECT c.owner AS id,c.name,a.name AS contact,a.email FROM customer_accounts c JOIN accounts a ON a.id=c.owner WHERE c.owner=? AND c.internal=0',id);
+    const row=one(`SELECT c.owner AS id,c.name,a.name AS contact,a.email,
+      NOT EXISTS(SELECT 1 FROM platform_admins p WHERE p.account=a.id) AS editableLogin
+      FROM customer_accounts c JOIN accounts a ON a.id=c.owner WHERE c.owner=? AND c.internal=0`,id);
     if (!row) reject(404,'Conta cliente não encontrada.');
     return row;
   }
   function customerUnits(id) {
     return query('SELECT u.id,u.name,r.created_at FROM unit_registrations r JOIN units u ON u.id=r.unit WHERE r.account=? ORDER BY u.id',id);
   }
-  function renameCustomer(id,name) {
-    run('UPDATE customer_accounts SET name=? WHERE owner=?',field(name),id);
+  function editCustomer(c,body) {
+    const name=field(body.name), contact=body.contact===undefined?c.contact:field(body.contact);
+    const email=body.email===undefined?c.email:emailOf(body.email);
+    if(!c.editableLogin && (email!==c.email || contact!==c.contact)) reject(403,'O login de um superadmin é protegido.');
+    if(one('SELECT 1 FROM accounts WHERE email=? AND id<>?',email,c.id)) reject(409,'Este e-mail já pertence a outra conta.');
+    return transaction(()=>{
+      run('UPDATE customer_accounts SET name=? WHERE owner=?',name,c.id);
+      run('UPDATE accounts SET name=?,email=? WHERE id=?',contact,email,c.id);
+      if(email!==c.email) run('DELETE FROM sessions WHERE account=?',c.id);
+    });
+  }
+  function changePassword(c,password) {
+    if(!c.editableLogin) reject(403,'O login de um superadmin é protegido.');
+    const [salt,hash]=passwordData(password),recovery=secret();
+    transaction(()=>{
+      run('UPDATE accounts SET salt=?,password_hash=?,recovery=? WHERE id=?',salt,hash,digest(recovery),c.id);
+      run('DELETE FROM sessions WHERE account=?',c.id);
+    });
+    return {recovery};
   }
   function renameUnit(id,unit,name) {
     const updated=run('UPDATE units SET name=? WHERE id=? AND EXISTS(SELECT 1 FROM unit_registrations WHERE unit=? AND account=?)',field(name),unit,unit,id);
@@ -155,5 +174,5 @@ export function setupAccounts({one,run,query,field,reject,transaction,createUnit
     run('INSERT INTO team_invites VALUES(?,?,?,?)',digest(code),unit,role,Date.now()+2*day);
     return {code};
   }
-  return {accountFor,visibleUnits,auth,inviteTeam,addUnit,directory,requirePlatform,customers,customer,customerUnits,renameCustomer,renameUnit};
+  return {accountFor,visibleUnits,auth,inviteTeam,addUnit,directory,requirePlatform,customers,customer,customerUnits,editCustomer,changePassword,renameUnit};
 }

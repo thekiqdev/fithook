@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {createHmac} from 'node:crypto';
 import {setupIntegrations,createOperatorTables} from '../integrations.mjs';
+import {createBookingTables} from '../bookings.mjs';
+import {createIntegrationSettings} from '../integration-settings.mjs';
 
 function lab(t,request) {
   const db=new DatabaseSync(':memory:');
@@ -12,6 +14,8 @@ function lab(t,request) {
     CREATE TABLE visits(id INTEGER PRIMARY KEY,unit,provider,member,event,at,presence,confirmed DEFAULT 0,UNIQUE(unit,provider,event));
     CREATE TABLE student_links(unit,provider,member);`);
   createOperatorTables(db);
+  createBookingTables(db);
+  createIntegrationSettings(db);
   const one=(sql,...args)=>db.prepare(sql).get(...args);
   const run=(sql,...args)=>db.prepare(sql).run(...args);
   const reject=(status,message)=>{throw Object.assign(new Error(message),{status});};
@@ -32,6 +36,9 @@ test('TotalPass autentica, recupera cadastro interrompido, deduplica eventos e c
     if (url.endsWith('/get')) {
       assert.equal(options.headers.Authorization,'Bearer jwt-test');
       return Response.json({webhooks:registered?[{webhook_url:registered,webhook_type:'CHECKIN'}]:[]});
+    }
+    if(url.endsWith('/delete/CHECKIN')){
+      assert.equal(options.method,'DELETE');registered='';return Response.json({});
     }
     if (url.endsWith('/create')) {
       if (registered) return new Response(JSON.stringify({error:'exists'}),{status:400});
@@ -64,6 +71,13 @@ test('TotalPass autentica, recupera cadastro interrompido, deduplica eventos e c
   assert.equal(await ops.attend(1,id),true);
   assert.equal(validate,1);assert.equal(one('SELECT confirmed FROM visits').confirmed,1);
   assert.equal(one('SELECT endpoint FROM operator_events').endpoint,null);
+  await assert.rejects(ops.disconnect(1,'TotalPass','errada'),{status:400});
+  await ops.disconnect(1,'TotalPass','unit-test');
+  assert.equal(registered,'');assert.throws(()=>send(event),{status:403});
+  await assert.rejects(ops.connect(1,'TotalPass','unit-test'));
+  await ops.connect(1,'TotalPass','unit-test');
+  assert.notEqual(new URL(registered).pathname,path);
+  assert.throws(()=>send(event),{status:403});
 });
 test('Wellhub autentica o corpo original, respeita a unidade e pede conferência quando a resposta é incerta',async t=>{
   let calls=0;

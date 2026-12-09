@@ -3,12 +3,14 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { createHmac } from 'node:crypto';
 import { createBookingTables, setupBookings } from '../bookings.mjs';
+import { createIntegrationSettings } from '../integration-settings.mjs';
 
 function fixture(t,request) {
   const db=new DatabaseSync(':memory:');
   t.after(()=>db.close());
   db.exec('CREATE TABLE private_units(unit INTEGER PRIMARY KEY); INSERT INTO private_units VALUES(1),(2); CREATE TABLE operator_bindings(unit INTEGER,provider TEXT,identity TEXT);');
   createBookingTables(db);
+  createIntegrationSettings(db);
   const store={
     one:(sql,...args)=>db.prepare(sql).get(...args),query:(sql,...args)=>db.prepare(sql).all(...args),
     run:(sql,...args)=>db.prepare(sql).run(...args),
@@ -31,7 +33,10 @@ test('TotalPass importa, recebe e cancela uma única reserva, preservando víncu
       return json({place:{placeApiKey:'local-key'},token:'booking-token'});
     }
     assert.equal(options.headers.Authorization,'Bearer booking-token');
-    if(path==='/partner/webhook')return json({placeWebhookUrl:webhook});
+    if(path==='/partner/webhook'){
+      if(options.method==='DELETE')webhook=null;
+      return json({placeWebhookUrl:webhook});
+    }
     if(path==='/partner/webhook/subscribe'){webhook=JSON.parse(options.body).webhook_url;subscribed++;return json({});}
     assert.equal(path,'/partner/slot');
     return json([{_id:'s1',user:{name:'Ana'},event:{title:'Futevôlei'},slotDate:when,status:'active'}]);
@@ -50,6 +55,13 @@ test('TotalPass importa, recebe e cancela uma única reserva, preservando víncu
   assert.equal(subscribed,1);const rows=agenda.list(1,from,from+1);
   assert.equal(rows.length,1);assert.equal(rows[0].status,'cancelled');
   assert.deepEqual(agenda.list(2,from,from+1),[]);assert.deepEqual(agenda.list(1,from+1,from+2),[]);
+  await assert.rejects(agenda.disconnect(1,'TotalPass','chave-incorreta'),{status:400});
+  await agenda.disconnect(1,'TotalPass','local-key');assert.equal(webhook,null);
+  await assert.rejects(push('active'),{status:403});
+  assert.equal(agenda.list(1,from,from+1)[0].status,'cancelled');
+  await agenda.connect(1,'TotalPass','local-key');
+  webhook='https://another.example/reservas';
+  await agenda.disconnect(1,'TotalPass','local-key');assert.equal(webhook,'https://another.example/reservas');
 });
 
 test('Wellhub verifica assinatura, persiste antes da consulta, retoma após falha e preserva cancelamento',async t=>{

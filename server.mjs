@@ -2,6 +2,7 @@ import { setupAccounts } from './accounts.mjs';
 import { setupPlans } from './plans.mjs';
 import { setupIntegrations } from './integrations.mjs';
 import { setupBookings } from './bookings.mjs';
+import { gymSettings } from './integration-settings.mjs';
 import { monthlyRanking } from './ranking.mjs';
 import { whatsappDigits } from './public/whatsapp.js';
 import dns from 'node:dns';
@@ -45,6 +46,7 @@ const shared = {db,one,query,run,field,reject,transaction,createUnit};
 const accounts = setupAccounts(shared,Boolean(publicOrigin));
 const operators = setupIntegrations(shared);
 const bookings = setupBookings(shared);
+const gyms=gymSettings(shared,process.env);
 setInterval(()=>bookings.fetchDetails().catch(()=>console.error('Falha ao consultar detalhes das reservas.')),5000).unref();
 const plans = setupPlans(shared);
 function providerOf(value) {
@@ -198,19 +200,40 @@ async function handle(req,res) {
     if (url.pathname.startsWith('/api/admin/accounts')) {
       accounts.requirePlatform(account);
       if (!post && url.pathname==='/api/admin/accounts') return json(200,{customers:accounts.customers()});
-      const match=url.pathname.match(/^\/api\/admin\/accounts\/([1-9]\d*)(?:\/(units)(?:\/([1-9]\d*))?)?$/);
+      const match=url.pathname.match(/^\/api\/admin\/accounts\/([1-9]\d*)(?:\/(password|units)(?:\/([1-9]\d*)(?:\/(connections|gym))?)?)?$/);
       if (!match) reject(404,'Endereço inexistente.');
       const customer=accounts.customer(Number(match[1]));
+      if(match[2]==='password'){
+        if(!post || match[3])reject(404,'Endereço inexistente.');
+        return json(200,accounts.changePassword(customer,body.password));
+      }
+      if(match[4]){
+        if(!post)reject(405,'Use POST.');
+        const id=Number(match[3]);
+        if(!one('SELECT 1 FROM unit_registrations WHERE unit=? AND account=?',id,customer.id))reject(404,'Unidade não encontrada nesta conta.');
+        if(match[4]==='gym') gyms.set(id,body.gym);
+        else {
+          const provider=providerOf(body.provider);
+          if(!['booking','checkin'].includes(body.channel) || !['connect','disconnect'].includes(body.action))reject(400,'Escolha um vínculo válido.');
+          const connector=body.channel==='booking'?bookings:operators;
+          await connector[body.action](id,provider,body.placeKey);
+        }
+        return json(200,{ok:true});
+      }
       if (!post && !match[2]) {
         const units=accounts.customerUnits(customer.id).map(unit=>{
-          const sources=bookings.sources(unit.id);
-          return {...unit,integrations:sources.map(source=>({provider:source.provider,
-            checkin:operators.info(unit.id,source.provider).ready,booking:source.ready,sandbox:!!source.sandbox}))};
+          const sources=bookings.sources(unit.id,true);
+          return {...unit,gym:gyms.get(unit.id)??'',integrations:sources.map(source=>{
+            const access=operators.info(unit.id,source.provider,true);
+            return {provider:source.provider,checkin:access.ready,booking:source.ready,sandbox:!!source.sandbox,
+              checkinBound:access.bound,bookingBound:source.bound,checkinConfigured:access.configured,bookingConfigured:source.configured,
+              webhook:source.webhook};
+          })};
         });
         return json(200,{customer,units});
       }
       if (!post) reject(404,'Endereço inexistente.');
-      if (!match[2]) accounts.renameCustomer(customer.id,body.name);
+      if (!match[2]) accounts.editCustomer(customer,body);
       else if (match[3]) accounts.renameUnit(customer.id,Number(match[3]),body.name);
       else return json(200,{unit:accounts.addUnit(customer,body)});
       return json(200,{ok:true});

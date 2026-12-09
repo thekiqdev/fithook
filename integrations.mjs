@@ -1,4 +1,5 @@
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { gymSettings } from './integration-settings.mjs';
 import https from 'node:https';
 
 const total = 'https://gym-service-api.totalpass.com';
@@ -75,7 +76,7 @@ export function createOperatorTables(db) {
 
 export function setupIntegrations({db,one,run,reject,transaction}, env=process.env, request=httpsRequest) {
   db.exec("UPDATE operator_events SET outcome='review',endpoint=NULL WHERE outcome='sending'");
-  const wellUnits=JSON.parse(env.PISTA_WELLHUB_UNITS || '{}');
+  const gyms=gymSettings({one,run},env);
   const sandbox=env.PISTA_WELLHUB_ENV !== 'production';
   const origin=env.PISTA_WEBHOOK_ORIGIN || '';
   const partnerKey=env.PISTA_TOTALPASS_PARTNER_KEY?.trim() || '';
@@ -83,7 +84,10 @@ export function setupIntegrations({db,one,run,reject,transaction}, env=process.e
   if (origin && (new URL(origin).protocol!=='https:' || new URL(origin).origin !== origin)) {
     throw new Error('PISTA_WEBHOOK_ORIGIN deve conter apenas a origem HTTPS pública.');
   }
-  const tpPath=unit=>'/hooks/totalpass/'+unit+'/'+createHmac('sha256',webhookSecret).update(String(unit)).digest('hex');
+  const tpPath=unit=>{
+    const nonce=one('SELECT nonce FROM totalpass_hook_keys WHERE unit=?',unit)?.nonce;
+    return '/hooks/totalpass/'+unit+'/'+createHmac('sha256',webhookSecret).update(nonce?unit+':'+nonce:String(unit)).digest('hex');
+  };
   const binding=(unit,provider)=>one('SELECT * FROM operator_bindings WHERE unit=? AND provider=?',unit,provider);
   const totalPassPending=[];
   if (!origin) totalPassPending.push('PISTA_WEBHOOK_ORIGIN');
@@ -93,13 +97,13 @@ export function setupIntegrations({db,one,run,reject,transaction}, env=process.e
     const row=binding(unit,provider);
     const configured=provider==='TotalPass'
       ? totalPassPending.length===0
-      : !!(origin && env.PISTA_WELLHUB_TOKEN && env.PISTA_WELLHUB_SIGNING_KEY && /^\d+$/.test(String(wellUnits[unit]??'')));
+      : !!(origin && env.PISTA_WELLHUB_TOKEN && env.PISTA_WELLHUB_SIGNING_KEY && /^\d+$/.test(String(gyms.get(unit)??'')));
     const ready=!!row?.ready && configured && (provider==='TotalPass' || row.identity===wellIdentity(unit));
-    const status={configured,ready,sandbox:provider==='Wellhub' && sandbox};
+    const status={configured,ready,sandbox:provider==='Wellhub' && sandbox,...(admin?{bound:!!row}:{})};
     if (admin && provider==='TotalPass') status.pendingSettings=totalPassPending;
     return status;
   }
-  const wellIdentity=unit=>(sandbox?'sandbox:':'production:')+wellUnits[unit];
+  const wellIdentity=unit=>(sandbox?'sandbox:':'production:')+gyms.get(unit);
   const inProgress=new Set();
   async function readJson(response) {
     const text=await response.text();
@@ -131,7 +135,12 @@ export function setupIntegrations({db,one,run,reject,transaction}, env=process.e
       if (other && other.unit!==unit) reject(409,'Esta identificação já está vinculada a outra unidade.');
       const previous=binding(unit,provider);
       if (previous && previous.identity!==identity) reject(409,'Confira o vínculo anterior com a equipe técnica.');
-      run('INSERT OR IGNORE INTO operator_bindings(unit,provider,identity) VALUES(?,?,?)',unit,provider,identity);
+      const agenda=one("SELECT unit,identity FROM booking_sources WHERE provider=? AND identity NOT LIKE 'unlinked:%' AND ((unit=? AND identity<>?) OR (unit<>? AND identity=?))",provider,unit,identity,unit,identity);
+      if(agenda) reject(409,'Confira o vínculo da agenda antes de conectar o check-in.');
+      transaction(()=>{
+        run('INSERT OR IGNORE INTO operator_bindings(unit,provider,identity) VALUES(?,?,?)',unit,provider,identity);
+        if(provider==='TotalPass' && !previous)run('INSERT OR REPLACE INTO totalpass_hook_keys VALUES(?,?)',unit,randomUUID());
+      });
       if (provider==='TotalPass') {
         const url=origin+tpPath(unit), headers={Authorization:'Bearer '+token};
         console.info('TotalPass connect: cadastrando webhook',unit);
@@ -155,8 +164,36 @@ export function setupIntegrations({db,one,run,reject,transaction}, env=process.e
       reject(502,'Não foi possível concluir a conexão com a operadora. Tente novamente.');
     } finally {inProgress.delete(lock);}
   }
-  async function remote(url,body,headers={}) {
-    const method=body===null?'GET':'POST';
+  async function disconnect(unit,provider,key) {
+    const lock=unit+provider;
+    if(inProgress.has(lock)) reject(409,'Já existe uma alteração em andamento.');
+    const row=binding(unit,provider);
+    if(!row)return;
+    inProgress.add(lock);
+    try {
+      if(provider==='TotalPass'){
+        if(typeof key!=='string' || digest(key.trim())!==row.identity) reject(400,'Informe a chave da unidade vinculada.');
+        const auth=await readJson(await remote(total+'/partner/auth',{partner_api_key:partnerKey,place_api_key:key.trim()}));
+        if(auth?.place?.placeApiKey!==key.trim() || !auth.token) reject(502,'A TotalPass não autenticou a unidade.');
+        const headers={Authorization:'Bearer '+auth.token};
+        const listing=await remote(total+'/partner/webhook/get',null,headers);
+        const data=listing.ok?await readJson(listing):null;
+        if(!Array.isArray(data?.webhooks)) reject(502,'A TotalPass não confirmou os endereços de check-in.');
+        const hooks=data.webhooks.filter(h=>h.webhook_type==='CHECKIN');
+        if(hooks.some(h=>h.webhook_url===origin+tpPath(unit))){
+          if(hooks.some(h=>h.webhook_url!==origin+tpPath(unit))) reject(409,'Há mais de um destino de check-in. Confira no portal TotalPass.');
+          const deleted=await remote(total+'/partner/webhook/delete/CHECKIN',null,headers,'DELETE');
+          if(!deleted.ok)reject(502,'A TotalPass não confirmou a remoção do webhook.');
+        }
+      }
+      transaction(()=>{
+        run("UPDATE operator_events SET outcome='review',endpoint=NULL WHERE outcome='waiting' AND visit IN (SELECT id FROM visits WHERE unit=? AND provider=?)",unit,provider);
+        run('DELETE FROM operator_bindings WHERE unit=? AND provider=?',unit,provider);
+        if(provider==='TotalPass')run('DELETE FROM totalpass_hook_keys WHERE unit=?',unit);
+      });
+    } finally {inProgress.delete(lock);}
+  }
+  async function remote(url,body,headers={},method=body===null?'GET':'POST') {
     const reqHeaders=body===null?{...headers}:{'Content-Type':'application/json',...headers};
     try {
       return await withDeadline(request(url,{method,redirect:'error',signal:AbortSignal.timeout(4000),
@@ -221,6 +258,7 @@ export function setupIntegrations({db,one,run,reject,transaction}, env=process.e
       WHERE v.unit=? AND v.id=?`,unit,id);
     if (!row) return false;
     if (row.confirmed) return true;
+    if (inProgress.has(unit+row.provider)) reject(409,'A conexão está sendo atualizada. Tente novamente.');
     if (row.outcome!=='waiting') reject(409,'Consulte a situação da entrada no painel e no portal da operadora.');
     if (row.expires<=Date.now()) reject(409,'O prazo desta entrada expirou.');
     if (!info(unit,row.provider).ready) reject(409,'A conexão da unidade está indisponível.');
@@ -234,7 +272,7 @@ export function setupIntegrations({db,one,run,reject,transaction}, env=process.e
       const response=row.provider==='TotalPass'
         ? await request(row.endpoint,{method:'POST',redirect:'error',signal:AbortSignal.timeout(8000)})
         : await remote((sandbox?'https://apitesting.partners.gympass.com':'https://api.partners.gympass.com')+'/access/v1/validate',
-          {gympass_id:row.member},{Authorization:'Bearer '+env.PISTA_WELLHUB_TOKEN,'X-Gym-Id':String(wellUnits[unit])});
+          {gympass_id:row.member},{Authorization:'Bearer '+env.PISTA_WELLHUB_TOKEN,'X-Gym-Id':String(gyms.get(unit))});
       ok=response.status===200;
     } catch { /* A timeout may follow a successful remote validation. */ }
     transaction(()=>{
@@ -243,5 +281,5 @@ export function setupIntegrations({db,one,run,reject,transaction}, env=process.e
     });
     return true;
   }
-  return {info,connect,receive,attend};
+  return {info,connect,disconnect,receive,attend};
 }

@@ -397,12 +397,11 @@ async function loadDirectory(target,customerId){
       const {customer,units}=data;
       target.innerHTML=`<a href="#contas">← Contas clientes</a>
         <div class="heading platform-heading"><div><h1>${esc(customer.name)}</h1><p class="sub">${esc(customer.contact)} · ${esc(customer.email)}</p></div>
-        ${btn('edit-customer','Editar conta','small')}</div>
+        <div class="actions">${btn('edit-customer','Editar cadastro','small')}${customer.editableLogin?btn('customer-password','Alterar senha','small'):''}</div></div>
         <section class="panel"><div class="panel-head"><h2>Unidades <span class="count">${units.length}</span></h2>${btn('customer-add-unit','Adicionar unidade','primary','plus')}</div>
         ${units.map(u=>`<article class="platform-unit"><div><h3>${esc(u.name)}</h3><small>ID ${u.id}</small></div>
           ${btn('customer-edit-unit:'+u.id,'Editar unidade','small')}
-          <div class="unit-integrations">${u.integrations.map(i=>`<div>${providerTag(i.provider)}${i.sandbox?' <small>Homologação</small>':''}
-            <p>Check-in · ${i.checkin?'Conectado':'Não conectado'}</p><p>Agenda · ${i.booking?'Vinculada':'Não vinculada'}</p></div>`).join('')}</div></article>`).join('')||'<p class="empty">Esta conta ainda não tem unidades.</p>'}</section>`;
+          <div class="unit-integrations">${u.integrations.map(i=>unitConnectionControls(u,i)).join('')}</div></article>`).join('')||'<p class="empty">Esta conta ainda não tem unidades.</p>'}</section>`;
       return;
     }
     const {customers}=await api('admin/accounts');
@@ -431,11 +430,66 @@ function manageCustomer(action,unitId){
   if(!selected)return;
   const title=adding?'Adicionar unidade':editingUnit?'Editar unidade':'Editar conta';
   const requestId=crypto.randomUUID();
-  modal(title,form(`<p class="sub">Conta · ${esc(customer.name)}</p><label>${adding||editingUnit?'Nome da unidade':'Nome da conta'}<input name="name" required maxlength="80" value="${adding?'':esc(selected.name)}"></label>`,adding?title:'Salvar'));
-  dialog.querySelector('form').onsubmit=submit(async({name})=>{
+  const loginFields=action==='edit-customer'?`<label>Nome do responsável<input name="contact" required maxlength="80" value="${esc(customer.contact)}" ${customer.editableLogin?'':'readonly'}></label>
+    <label>E-mail de login<input type="email" name="email" required maxlength="254" value="${esc(customer.email)}" ${customer.editableLogin?'':'readonly'}></label>`:'';
+  modal(title,form(`<p class="sub">Conta · ${esc(customer.name)}</p><label>${adding||editingUnit?'Nome da unidade':'Nome da conta'}<input name="name" required maxlength="80" value="${adding?'':esc(selected.name)}"></label>${loginFields}`,adding?title:'Salvar'));
+  dialog.querySelector('form').onsubmit=submit(async data=>{
     const suffix=adding?'/units':editingUnit?'/units/'+selected.id:'';
-    await api('admin/accounts/'+customer.id+suffix,{name,requestId});
+    await api('admin/accounts/'+customer.id+suffix,{...data,requestId});
     dialog.close();render();notice(adding?'Unidade adicionada à conta.':'Alteração salva.');
+  });
+}
+function customerPassword(){
+  const c=activeCustomer?.customer;
+  if(!c?.editableLogin)return;
+  modal('Alterar senha do titular',form(`<p class="sub">${esc(c.email)} · As sessões abertas serão encerradas.</p>
+    <label>Nova senha<input name="password" type="password" required minlength="10" maxlength="128" autocomplete="new-password"></label>
+    <label>Confirmar nova senha<input name="confirm" type="password" required autocomplete="new-password"></label>`,'Salvar nova senha'));
+  dialog.querySelector('form').onsubmit=submit(async data=>{
+    if(data.password!==data.confirm)throw new Error('As senhas precisam coincidir.');
+    const result=await api('admin/accounts/'+c.id+'/password',{password:data.password});
+    modal('Senha atualizada',`<p class="sub">Entregue ao titular o novo código de recuperação.</p><label class="recovery">Código de recuperação<input readonly value="${esc(result.recovery)}"></label>${btn('close','Concluir','primary')}`);
+  });
+}
+function unitConnectionControls(unit,item){
+  const channels=[['checkin','Check-in'],['booking','Agenda']];
+  return `<section class="platform-provider">${providerTag(item.provider)}${item.sandbox?' <small>Homologação</small>':''}
+    ${channels.map(([channel,label])=>{
+      const args=unit.id+','+item.provider+','+channel;
+      const bound=item[channel+'Bound'], ready=item[channel], configured=item[channel+'Configured'];
+      return `<div class="platform-channel"><div><strong>${label}</strong><small>${ready?'Vinculado':bound?'Vínculo pendente':configured?'Disponível':'Configuração pendente'}</small></div>
+      <div class="actions">${!ready?btn('platform-connect:'+args,configured?'Vincular':'Ver configuração','small'):''}${bound?btn('platform-disconnect:'+args,'Desvincular','small'):''}</div></div>`;
+    }).join('')}
+    ${item.provider==='Wellhub'?btn('platform-gym:'+unit.id,unit.gym?'Gym ID · '+esc(unit.gym):'Configurar Gym ID','small'):''}</section>`;
+}
+function platformConnection(action,args){
+  if(!activeCustomer)return;
+  const [id,provider,channel]=args.split(',');
+  const unit=activeCustomer.units.find(u=>u.id===Number(id));
+  if(!unit)return;
+  const path='admin/accounts/'+activeCustomer.customer.id+'/units/'+id;
+  if(action==='platform-gym'){
+    modal('Gym ID Wellhub',form(`<p class="sub">${esc(unit.name)}</p><label>Gym ID da unidade<input name="gym" inputmode="numeric" pattern="[1-9][0-9]{0,15}" required value="${esc(unit.gym)}"></label>`,'Salvar Gym ID'));
+    dialog.querySelector('form').onsubmit=submit(async data=>{await api(path+'/gym',data);dialog.close();render();});return;
+  }
+  const item=unit.integrations.find(i=>i.provider===provider);
+  if(!item)return;
+  const removing=action==='platform-disconnect', verb=removing?'Desvincular':'Vincular';
+  const title=verb+' '+(channel==='checkin'?'check-in':'agenda')+' · '+provider;
+  if(!removing && !item[channel+'Configured']){
+    const hint=provider==='TotalPass'?'Confira a chave do parceiro, o segredo de webhook e a origem HTTPS no backend.':
+      'Confira o Gym ID desta unidade, o token, a chave de assinatura e a origem HTTPS no backend.';
+    modal(title,`<p class="sub">${esc(unit.name)} · ${hint}</p>${btn('close','Fechar')}`);return;
+  }
+  const note=removing?'O recebimento deste canal será interrompido. O histórico ficará disponível.':
+    provider==='Wellhub'?'Habilite o recebimento dos eventos desta unidade.':'Use a chave da unidade no portal TotalPass.';
+  const address=provider==='Wellhub' && item.webhook ? (channel==='booking'?item.webhook:item.webhook.replace('/hooks/bookings/','/hooks/')):'';
+  modal(title,form(`<p class="sub"><strong>${esc(unit.name)}</strong> · ${note}</p>
+    ${address?`<label>Endereço de recebimento<input readonly value="${esc(address)}"></label><p class="sub">${removing?'Se necessário, solicite ao Wellhub a atualização do encaminhamento.':'Combine o encaminhamento deste canal com o Wellhub.'}</p>`:''}
+    ${provider==='TotalPass'?'<label>Chave da unidade<input type="password" name="placeKey" required maxlength="256" autocomplete="off"></label>':''}`,verb));
+  dialog.querySelector('form').onsubmit=submit(async data=>{
+    await api(path+'/connections',{...data,provider,channel,action:removing?'disconnect':'connect'});
+    dialog.close();render();notice(removing?'Vínculo removido.':'Vínculo ativado.');
   });
 }
 function platformPanel(){
@@ -629,6 +683,8 @@ document.addEventListener('click',async e=>{
     if(['login','signup','recover'].includes(action)){authDialog(action,new URLSearchParams(location.search).get('equipe')||'');return;}
     if(action==='account'){accountDialog();return;}
     if(action==='reload-directory'){render();return;}
+    if(action==='customer-password'){customerPassword();return;}
+    if(['platform-connect','platform-disconnect','platform-gym'].includes(action)){platformConnection(action,arg);return;}
     if(['edit-customer','customer-add-unit','customer-edit-unit'].includes(action)){manageCustomer(action,arg);return;}
     if(action==='team'){teamDialog();return;}
     if(action==='setup'){setupDialog(arg);return;}

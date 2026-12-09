@@ -1,5 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { httpsRequest } from './integrations.mjs';
+import { gymSettings } from './integration-settings.mjs';
 
 const total = 'https://booking-api.totalpass.com';
 const failure = (status,message) => Object.assign(new Error(message),{status});
@@ -36,7 +37,7 @@ export function setupBookings({one,query,run,transaction}, env=process.env, requ
   const origin=env.PISTA_WEBHOOK_ORIGIN || '';
   const secret=env.PISTA_WEBHOOK_SECRET?.trim() || '';
   const partner=env.PISTA_TOTALPASS_PARTNER_KEY?.trim();
-  const gyms=JSON.parse(env.PISTA_WELLHUB_UNITS || '{}');
+  const gyms=gymSettings({one,run},env);
   const production=env.PISTA_WELLHUB_ENV==='production';
   const wellApi=production?'https://api.partners.gympass.com':'https://apitesting.partners.gympass.com';
   const wellKey=env.FITHOOK_WELLHUB_BOOKING_SIGNING_KEY || env.PISTA_WELLHUB_SIGNING_KEY;
@@ -48,8 +49,9 @@ export function setupBookings({one,query,run,transaction}, env=process.env, requ
   function sources(unit,admin=false) {
     return ['TotalPass','Wellhub'].map(provider=>{
       const tp=provider==='TotalPass', row=binding(unit,provider);
-      const configured=Boolean(origin && (tp?partner && secret.length>=32:wellKey && wellToken && numberId(gyms[unit])));
-      return {provider,configured,ready:configured && Boolean(row?.ready) && (tp || row.identity===wellIdentity(gyms[unit])),
+      const configured=Boolean(origin && (tp?partner && secret.length>=32:wellKey && wellToken && numberId(gyms.get(unit))));
+      return {provider,configured,ready:configured && Boolean(row?.ready) && (tp || row.identity===wellIdentity(gyms.get(unit))),
+        ...(admin?{bound:!!row && !row.identity.startsWith('unlinked:')} : {}),
         ...(tp?{}:{sandbox:!production,...(admin && origin?{webhook:origin+'/hooks/bookings/wellhub'}:{})})};
     });
   }
@@ -69,6 +71,9 @@ export function setupBookings({one,query,run,transaction}, env=process.env, requ
   }
 
   function claim(unit,provider,identity) {
+    if(one('SELECT 1 FROM operator_bindings WHERE provider=? AND ((unit=? AND identity<>?) OR (unit<>? AND identity=?))',provider,unit,identity,unit,identity))
+      throw failure(409,'A identificação diverge do vínculo de check-in.');
+    run("UPDATE booking_sources SET identity=? WHERE unit=? AND provider=? AND identity LIKE 'unlinked:%' AND NOT EXISTS(SELECT 1 FROM booking_sources WHERE provider=? AND identity=?)",identity,unit,provider,provider,identity);
     const other=one('SELECT unit FROM booking_sources WHERE provider=? AND identity=?',provider,identity);
     if ((other && other.unit!==unit) || (binding(unit,provider)?.identity ?? identity)!==identity)
       throw failure(409,'Essa agenda já tem outro vínculo. Confira a unidade selecionada.');
@@ -97,10 +102,17 @@ export function setupBookings({one,query,run,transaction}, env=process.env, requ
     return ['canceled','cancelled','inactive'].includes(status)?'cancelled':status;
   }
 
+  const changing=new Set();
+  async function change(unit,provider,key,operation) {
+    const lock=unit+provider;
+    if(changing.has(lock))throw failure(409,'Já existe uma alteração da agenda em andamento.');
+    changing.add(lock);
+    try {await operation(unit,provider,key);} finally {changing.delete(lock);}
+  }
   async function connect(unit,provider,key) {
     if (!sources(unit).find(s=>s.provider===provider)?.configured) throw failure(409,'Configure Booking no servidor para esta unidade.');
     if (provider==='Wellhub') {
-      claim(unit,provider,wellIdentity(gyms[unit]));
+      claim(unit,provider,wellIdentity(gyms.get(unit)));
     } else {
       if (typeof key!=='string' || !key.trim() || key.length>256) throw failure(400,'Informe a chave da unidade TotalPass.');
       key=key.trim();
@@ -127,13 +139,31 @@ export function setupBookings({one,query,run,transaction}, env=process.env, requ
     run('UPDATE booking_sources SET ready=1 WHERE unit=? AND provider=?',unit,provider);
   }
 
+  async function disconnect(unit,provider,key) {
+    const row=binding(unit,provider);
+    if(!row || row.identity.startsWith('unlinked:'))return;
+    if(provider==='TotalPass'){
+      if(typeof key!=='string' || createHash('sha256').update(key.trim()).digest('hex')!==row.identity)
+        throw failure(400,'Informe a chave da unidade vinculada.');
+      const auth=await call(total+'/partner/auth','POST',{partner_api_key:partner,place_api_key:key.trim()});
+      if(auth?.place?.placeApiKey!==key.trim() || !auth.token) throw failure(502,'A TotalPass não autenticou a unidade.');
+      const hook=await call(total+'/partner/webhook','GET',undefined,auth.token);
+      if(!hook || !Object.hasOwn(hook,'placeWebhookUrl')) throw failure(502,'A TotalPass não confirmou o endereço de reservas.');
+      if(hook.placeWebhookUrl===origin+'/hooks/bookings/totalpass/'+unit+'/'+tpSecret(unit,row.identity))
+        await call(total+'/partner/webhook','DELETE',undefined,auth.token);
+    }
+    transaction(()=>{
+      run('DELETE FROM booking_details_queue WHERE unit=? AND provider=?',unit,provider);
+      run('UPDATE booking_sources SET ready=0,identity=? WHERE unit=? AND provider=?','unlinked:'+unit,unit,provider);
+    });
+  }
   async function receive(path,raw,signature) {
     let unit,provider;
     const tp=path.match(/^\/hooks\/bookings\/totalpass\/([1-9]\d*)\/([0-9a-f]{64})$/);
     if (tp) {
       unit=Number(tp[1]);provider='TotalPass';
       const row=binding(unit,provider);
-      if (!row || secret.length<32 || !timingSafeEqual(Buffer.from(tp[2]),Buffer.from(tpSecret(unit,row.identity)))) throw failure(403,'Endereço de agendamento inválido.');
+      if (!row || row.identity.startsWith('unlinked:') || secret.length<32 || !timingSafeEqual(Buffer.from(tp[2]),Buffer.from(tpSecret(unit,row.identity)))) throw failure(403,'Endereço de agendamento inválido.');
     } else {
       if (!/^\/hooks\/bookings\/wellhub(?:\/booking\/(?:requested|cancelation|lateCancelation))?$/.test(path)) throw failure(404,'Endereço de agendamento desconhecido.');
       if (!wellKey || !/^[a-f0-9]{40}$/i.test(signature||'') || !timingSafeEqual(createHmac('sha1',wellKey).update(raw).digest(),Buffer.from(signature,'hex'))) throw failure(403,'Assinatura de agendamento inválida.');
@@ -151,7 +181,7 @@ export function setupBookings({one,query,run,transaction}, env=process.env, requ
     if (!status || !numberId(slot?.gym_id) || !numberId(slot?.class_id) || !numberId(slot?.id) ||
         !clean(slot.booking_number) || !Number.isSafeInteger(event.timestamp) || event.timestamp<=0) throw failure(400,'Evento de reserva Wellhub inválido.');
     const row=one("SELECT unit FROM booking_sources WHERE provider='Wellhub' AND identity=? AND ready=1",wellIdentity(slot.gym_id));
-    if (!row || String(gyms[row.unit])!==String(slot.gym_id)) throw failure(403,'Agenda Wellhub sem vínculo com esta unidade.');
+    if (!row || String(gyms.get(row.unit))!==String(slot.gym_id)) throw failure(403,'Agenda Wellhub sem vínculo com esta unidade.');
     unit=row.unit;
     const entry={id:clean(slot.booking_number),person:clean(event.user?.name),title:'',starts:null,status,
       updated:event.timestamp<1e12?event.timestamp*1000:event.timestamp};
@@ -174,7 +204,7 @@ export function setupBookings({one,query,run,transaction}, env=process.env, requ
       for (const job of jobs) {
         const key=[job.unit,job.provider,job.reference];
         try {
-          if (String(gyms[job.unit])!==job.gym || binding(job.unit,'Wellhub')?.identity!==wellIdentity(job.gym))
+          if (String(gyms.get(job.unit))!==job.gym || binding(job.unit,'Wellhub')?.identity!==wellIdentity(job.gym))
             throw new Error('Vínculo indisponível.');
           const base=wellApi+'/booking/v1/gyms/'+job.gym+'/classes/'+job.class_id;
           const [activity,session]=await Promise.all([call(base,'GET',undefined,wellToken),call(base+'/slots/'+job.slot_id,'GET',undefined,wellToken)]);
@@ -196,5 +226,6 @@ export function setupBookings({one,query,run,transaction}, env=process.env, requ
     return query(` SELECT provider,reference,person,class_name,starts,status,updated FROM bookings
       WHERE unit=? AND ((starts>=? AND starts<?) OR starts IS NULL) ORDER BY starts IS NULL,starts,person `,unit,from,to);
   }
-  return {connect,receive,sources,list,fetchDetails};
+  return {connect:(unit,provider,key)=>change(unit,provider,key,connect),
+    disconnect:(unit,provider,key)=>change(unit,provider,key,disconnect),receive,sources,list,fetchDetails};
 }

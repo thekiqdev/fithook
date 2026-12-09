@@ -193,7 +193,7 @@ test('primeira visita, presença, repetição, convites e isolamento entre unida
   assert.equal((await request('team-invite',{role:'admin'},staff.cookie)).status,403);
   assert.equal((await request('auth/signup',{...user,email:'extra@example.test',code:teamInvite.data.code})).status,400);
   const other=await request('auth/signup',{...user,email:'outro@example.test'});
-  await t.test('cada conta adiciona unidades próprias e o superadmin consulta o cadastro global',async()=>{
+  await t.test('cada conta adiciona unidades próprias e o superadmin consulta o cadastro global',async t=>{
     const add={name:'Quadra Sul',requestId:'teste-segunda-unidade'};
     assert.equal((await request('units',add)).status,401);
     assert.equal((await request('admin/units')).status,401);
@@ -256,6 +256,36 @@ test('primeira visita, presença, repetição, convites e isolamento entre unida
     const consoleState=await request('state?scope=platform',null,login.cookie);
     assert.deepEqual(consoleState.data.units,[]);assert.equal(consoleState.data.role,'platform');
     assert.equal((await request('admin/accounts',null,login.cookie)).data.customers.length,1);
+    await t.test('manutenção do titular, senha e vínculos de unidade pelo superadmin',async()=>{
+      const signup=await request('auth/signup',{...user,email:'manutencao@example.test'});
+      const client=(await platform('')).data.customers.find(c=>c.email==='manutencao@example.test');
+      const base='/'+client.id, branch=base+'/units/'+signup.data.unit;
+      assert.equal((await platform(base,{name:'Clube',contact:'Maria',email:user.email})).status,409);
+      assert.equal((await platform(base,{name:'Clube',contact:'Maria',email:'novo@example.test'})).status,200);
+      assert.equal((await platform(base)).data.customer.contact,'Maria');
+      assert.equal((await request('admin/accounts'+base+'/password',{password:'outra-senha-123'},staff.cookie)).status,403);
+      assert.equal((await platform(base+'/password',{password:'curta'})).status,400);
+      const before=await request('auth/login',{email:'novo@example.test',password:user.password});
+      assert.equal(before.status,200);
+      const reset=await platform(base+'/password',{password:'outra-senha-123'});
+      assert.equal(reset.status,200);assert.ok(reset.data.recovery);
+      assert.equal((await request('state?unit='+signup.data.unit,null,before.cookie)).status,403);
+      assert.equal((await request('auth/login',{email:'novo@example.test',password:user.password})).status,401);
+      assert.equal((await request('auth/login',{email:'novo@example.test',password:'outra-senha-123'})).status,200);
+      assert.equal((await request('auth/recover',{email:'novo@example.test',code:signup.data.recovery,password:'outra-senha-234'})).status,400);
+      assert.equal((await platform(branch+'/gym',{gym:'123'})).status,409);
+      assert.equal((await platform(branch+'/gym',{gym:'987'})).status,200);
+      for(const channel of ['checkin','booking']){
+        const payload={provider:'Wellhub',channel,action:'connect'};
+        assert.equal((await platform('/'+first.id+'/units/'+signup.data.unit+'/connections',payload)).status,404);
+        assert.equal((await platform(branch+'/connections',payload)).status,200);
+        assert.equal((await platform(base)).data.units[0].integrations.find(i=>i.provider==='Wellhub')[channel],true);
+        assert.equal((await platform(branch+'/gym',{gym:'988'})).status,409);
+        assert.equal((await platform(branch+'/connections',{...payload,action:'disconnect'})).status,200);
+        assert.equal((await platform(base)).data.units[0].integrations.find(i=>i.provider==='Wellhub')[channel],false);
+      }
+      assert.equal((await platform(branch+'/gym',{gym:'988'})).status,200);
+    });
     command('revogar',user.email);
     assert.equal((await platform('')).status,403);
     assert.equal((await request('admin/units',null,owner.cookie)).status,403);
