@@ -1,0 +1,81 @@
+# Financeiro do superadmin
+
+Memória de implantação do fithook · 10 de dezembro de 2026 · Planejamento
+
+O menu **Financeiro** deve responder a três perguntas na primeira tela: quanto entrou neste mês, quem ainda deve e quanto a carteira atual pode gerar até dezembro. A unidade de cobrança é a conta cliente. Uma conta com três unidades aparece uma única vez por fatura.
+
+O escopo são as assinaturas do fithook e os adicionais efetivamente faturados. Os Pix das aulas vendidos pelos professores pertencem ao financeiro de cada unidade.
+
+## Experiência no painel
+
+Adicionar **Financeiro** ao menu lateral principal do superadmin, com três destinos. A configuração de chaves e webhook continua em **Configurações → Integrações → Pagamentos**.
+
+- **Visão geral.** Abrir no mês corrente, com quatro indicadores: recebido bruto, recebido líquido, saldo a vencer e saldo vencido. Exibir a data de corte em cada saldo. Abaixo, mostrar a evolução mensal e as faturas vencidas há mais tempo. Clicar em um valor abre os registros que o compõem.
+- **Faturas.** Abrir em **Em aberto**, com abas para **A vencer**, **Vencidas**, **A liquidar**, **Recebidas** e **Todas**. A lista aberta começa pelas vencidas mais antigas, seguidas das próximas a vencer. A visão inicial inclui dívidas de meses anteriores.
+- **Projeções.** Exibir o ano selecionado mês a mês, com realizado até a data de corte, previsão dos meses seguintes, total esperado até dezembro e premissas utilizadas. Permitir também a janela móvel de 12 meses.
+
+### Lista de faturas
+
+Cada linha traz conta cliente, plano ou adicional na data da contratação, competência, vencimento, valor original, saldo aberto, meio de pagamento, situação e dias de atraso. Mostrar quantidade e soma do saldo dos resultados **antes da paginação**. No celular, priorizar conta, saldo, vencimento e situação.
+
+- Filtrar por ambiente, conta, plano, ciclo mensal/anual, Pix/cartão e situação. O filtro de período deve indicar a data que usa: vencimento na cobrança, crédito no recebimento. Buscar por nome, e-mail do titular ou identificador da fatura.
+- Abrir o detalhe com composição do valor, histórico de eventos, pagamentos, tarifas e ajustes conciliados, vínculo com a assinatura e atalho para a conta. Voltar à lista preserva os filtros.
+- Oferecer **Atualizar situação** e exportação CSV dos resultados filtrados. Registrar consultas de reconciliação. Reservar envio de lembretes, estornos e baixa manual para uma decisão posterior sobre permissões e efeitos financeiros.
+
+## Critérios para os números
+
+- **Ganho mensal.** Adotar “recebido líquido” como indicador principal de caixa. Somar os créditos de cobrança conciliados no mês e deduzir tarifas e débitos efetivos de estorno ou contestação vinculados a essas cobranças, cada lançamento na sua própria data. Mostrar bruto, tarifas, ajustes e líquido no detalhe. Lucro exigiria também despesas e tributos da operação.
+- **A vencer e vencido.** Somar o saldo exigível de cobranças emitidas e pendentes. Vencimento hoje entra em “a vencer”; o atraso começa no dia seguinte, no fuso de São Paulo. Uma cobrança cancelada sai do aberto. Uma devolução de valor já pago aparece em ajustes e só gera novo saldo se houver uma nova cobrança.
+- **A liquidar.** Apresentar em separado os pagamentos confirmados que aguardam crédito. O cliente já pagou e não deve aparecer na fila de cobrança. Na transição de confirmado para recebido, contar uma única entrada de caixa. [Eventos oficiais de cobrança](https://docs.asaas.com/docs/webhook-para-cobrancas)
+- **MRR e ARR.** O MRR é a soma dos valores recorrentes dos contratos pagos vigentes na data de corte, normalizados por mês. Dividir o anual por 12 e incluir adicionais recorrentes contratados uma única vez. O ARR é 12 × MRR. Exemplo fictício: uma anuidade de R$ 1.200 liquidada em janeiro entra como R$ 1.200 de caixa bruto em janeiro e contribui com R$ 100 de MRR enquanto estiver vigente. Usar o preço contratado, mesmo se o catálogo mudar.
+- **Projeção de caixa até dezembro.** Somar o bruto realizado desde janeiro aos recebimentos brutos previstos após o corte. Dar prioridade à fatura emitida, depois à renovação prevista de cada contrato. Uma fatura confirmada usa a previsão de crédito. Uma pendente usa o vencimento e o prazo estimado de liquidação do meio de pagamento. Identificar estimativas cuja data de crédito ainda é desconhecida. Usar uma única entrada por assinatura, ciclo e item. Encerrar a série de renovações no cancelamento efetivo.
+- **Premissa inicial.** O cenário da carteira atual considera renovação nas condições contratadas, sem novas vendas. Exibir a dívida vencida em separado até haver previsão de recuperação. Em uma segunda versão, oferecer cenários editáveis para cancelamentos, novas vendas e recuperação de atraso. Mostrar a premissa e a data do cálculo ao lado do resultado.
+
+## Gráficos e decisões que apoiam
+
+| Entrega | Visual | Pergunta que responde | Ação no painel |
+| --- | --- | --- | --- |
+| MVP | Colunas de bruto e líquido por mês, últimos 12 meses | Quanto entrou e quanto ficou depois dos ajustes? | Abrir os lançamentos do mês. |
+| MVP | Barras por idade da dívida: 1–7, 8–30, 31–60 e 61+ dias | Qual faixa concentra mais dinheiro vencido? | Abrir a fila daquela faixa, com valor e número de contas. |
+| MVP | Colunas semanais de recebimentos esperados nos próximos 30 dias | Em que semanas haverá maior ou menor entrada? | Ver as faturas por data prevista e destacar as que aguardam liquidação. |
+| MVP | Colunas mensais de realizado e previsto até dezembro | Quanto o ano deve fechar com a carteira de hoje? | Abrir a composição do mês. No mês corrente, dividir a coluna na data de corte. |
+| Evolução | Linha de MRR e barras de entradas, expansão, redução e cancelamento | A recorrência cresceu por aquisição ou por expansão das contas existentes? | Abrir as assinaturas responsáveis pela variação. |
+| Evolução | Barras de recebido por plano e adicionais | Quais ofertas geram mais receita? | Ver faturas por item, rateando uma fatura composta pelos valores reais das linhas. |
+| Evolução | Barras por Pix/cartão com volume, taxa efetiva e prazo médio de crédito | Qual modalidade traz caixa mais cedo e qual custa mais? | Abrir o detalhe das tarifas e datas conciliadas. |
+| Evolução | Linha de inadimplência por mês de vencimento | A cobrança está melhorando entre grupos comparáveis? | Comparar o saldo ainda aberto 30 dias após vencer com o valor exigível original do grupo. Mostrar apenas grupos que atingiram essa idade. |
+
+Usar BRL e datas brasileiras. Identificar realizado e previsão com rótulos e padrões distintos. Cada gráfico terá resumo textual, tabela acessível e filtro correspondente. Comparar o mês em andamento com o mesmo número de dias do mês anterior e indicar o intervalo usado.
+
+## Etapas de implantação
+
+### 1. Completar os dados financeiros
+
+- [x] Conferir a base atual. O fithook já registra pedidos, plano e preço contratados, faturas com vencimento e situação, e eventos deduplicados. A conciliação de faturas implementada atende ao piloto em sandbox. A data de última consulta da fatura não indica a data em que o dinheiro entrou.
+- [ ] Criar migração para identificar o ambiente de cada pedido e fatura. Classificar o piloto existente como sandbox. Registrar emissão, competência, pagamento, crédito previsto e efetivo, saldo aberto, itens da fatura e histórico de mudanças.
+- [ ] Importar cobranças e extrato por páginas, com retomada por cursor ou intervalo, referência da conta e chaves únicas por ambiente e ID externo. Conciliar somente movimentos atribuíveis ao fithook. Manter operações sem vínculo em uma fila de revisão. O extrato pode conter vários lançamentos para uma mesma cobrança. [Extrato oficial do Asaas](https://docs.asaas.com/reference/recuperar-extrato)
+- [ ] Guardar a data de cobertura inicial e a última sincronização por ambiente. Exibir “Histórico parcial” ou “Aguardando conciliação” quando faltar informação. Um mês com cobertura completa e nenhuma entrada pode mostrar R$ 0.
+
+### 2. Entregar a fila de cobrança
+
+- [ ] Criar rotas de consulta restritas ao superadmin para listar faturas, abrir o detalhe e obter totais. Aplicar no servidor filtros, paginação e ambiente. Indexar ambiente, conta, vencimento, status e data de crédito.
+- [ ] Construir lista, detalhe, atalhos e estados de carregamento, vazio, erro e dados desatualizados. Validar no celular o caminho **Financeiro → Vencidas → Fatura → Conta cliente**.
+
+### 3. Entregar o fechamento mensal
+
+- [ ] Criar consultas em centavos para cartões de resumo, gráficos de recebido, atraso e calendário de entradas. Usar a mesma consulta-base no gráfico, na lista detalhada e no CSV.
+- [ ] Registrar movimentos com sinal e data próprios. Um estorno de fevereiro sobre um pagamento de janeiro reduz o caixa de fevereiro. Deduplicar webhooks e lançamentos de extrato para que uma tarifa ou devolução seja aplicada uma única vez.
+
+### 4. Entregar a projeção anual
+
+- [ ] Construir a agenda de vencimentos dos contratos, respeitando datas reais de renovação, teste, cancelamento e alterações de preço com vigência futura. Excluir testes sem contratação paga confirmada da carteira comprometida.
+- [ ] Conciliar cada renovação prevista com a fatura emitida e substituir previsão por realizado quando houver crédito. Exibir separadamente o fechamento esperado do ano e o ARR.
+- [ ] Depois de homologar a previsão base, priorizar os gráficos de evolução conforme o uso. Liberar MRR histórico e inadimplência histórica a partir de períodos que tenham dados suficientes para reconstruir a carteira na data de corte.
+
+### 5. Homologar e publicar
+
+- [ ] Em sandbox, testar Pix recebido, cartão confirmado em um mês e creditado no seguinte, anuidade, renovação já faturada, mensalidade vencida, teste grátis, cancelamento, estorno parcial e total, contestação e webhook repetido.
+- [ ] Testar conta com várias unidades, preços antigos, filtros combinados e paginação. Confirmar que titular, professor, recepção e visitante recebem acesso negado inclusive por URL direta.
+- [ ] Confrontar um mês completo com o extrato. Critério de aceite: diferença de R$ 0,00 nos movimentos vinculados; pendências identificadas individualmente. Conferir que os totais dos gráficos coincidem com o detalhe e que a projeção não repete o realizado.
+- [ ] Fazer backup, migrar e liberar primeiro a leitura em sandbox. Habilitar indicadores reais após homologar a conciliação de produção. Na visão de produção, exibir a cobertura disponível independentemente do volume de testes.
+
+**Primeira entrega utilizável:** lista de faturas abertas com atraso e detalhe por conta. O resumo líquido entra assim que o primeiro mês fechar com o extrato. A projeção anual entra em seguida, apoiada nos vencimentos e contratos já conferidos.
