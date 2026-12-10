@@ -1,6 +1,6 @@
 # Pagamentos dos planos fithook
 
-Memória de implantação · 9 de dezembro de 2026 · Etapa atual: planejamento.
+Memória de implantação · 9 de dezembro de 2026 · Etapa atual: piloto de checkout em sandbox.
 
 O titular escolhe um plano da plataforma, confere o total e paga no site do fithook. O Pix apresenta QR Code e código copia e cola. O cartão permite contratar uma assinatura mensal ou anual. Uma assinatura atende todas as unidades da conta. O superadmin administra a integração em **Configurações → Integrações → Pagamentos → Asaas**.
 
@@ -70,4 +70,20 @@ O titular escolhe um plano da plataforma, confere o total e paga no site do fith
 
 **Critério de lançamento:** o titular consegue contratar e acompanhar o pagamento no fithook, a conta recebe exatamente o período pago em todas as unidades e o suporte consegue explicar cada mudança de acesso a partir de uma cobrança identificada.
 
-**Próxima atualização desta memória:** registrar as decisões da etapa 1. A cada entrega, marcar os itens concluídos e acrescentar a evidência de teste, o ambiente e a data.
+## Entrega do piloto
+
+- [x] Migração SQLite v8 para configuração por ambiente, pedidos, cobranças consultadas e eventos. A migração não cria cobranças nem altera os planos das contas existentes.
+- [x] Superadmin com credencial cifrada, e-mail de alertas, configuração automática do webhook e seleção de uma conta piloto. Sandbox e produção possuem segredos independentes.
+- [x] O titular piloto abre **Meu plano → Escolher plano · teste**, seleciona um preço mensal ou anual e simula a contratação no checkout próprio. Em sandbox, cada vencimento Pix gera uma cobrança da assinatura. O cartão aceita somente dados fictícios de homologação. A tela permite consultar a situação e cancelar a renovação de teste.
+- [x] Teste automatizado com API simulada cobre resposta perdida, reconsulta pela referência do pedido, QR Code, confirmação repetida, conciliação da cobrança, assinatura anual e cancelamento. A suíte HTTP também verifica as permissões da equipe, do titular e do superadmin.
+- [x] Ensaio em navegador com HTTPS local, banco temporário e API simulada. O superadmin percorreu o menu e configurou o piloto. No layout de celular, o titular visualizou o QR, cancelou a recorrência de teste e concluiu o checkout de cartão.
+- [ ] Validar a primeira configuração, o pagamento e uma notificação efetivamente entregue pelo sandbox externo. Conferir o IP do pagador encaminhado pelo proxy antes de testar cartão.
+- [ ] Homologar dados reais do pagador, cartão de produção, adicionais, trocas de plano, carência e regras de acesso. Hoje as operações do checkout são exclusivamente de sandbox, com acesso operacional da conta preservado. A configuração de produção somente provisiona o webhook e registra o recebimento de eventos.
+
+### Ativar o piloto no Easypanel
+
+1. No backend, configurar `PISTA_PUBLIC_ORIGIN` com a origem HTTPS pública, sem barra final. Gerar uma chave de 32 bytes no gerenciador de segredos ou com `openssl rand -base64 32` em um terminal privado e salvar em `FITHOOK_BILLING_MASTER_KEY`. Manter essa chave junto ao backup protegido do volume. Substituí-la sem recifrar os registros impede a leitura dos segredos já salvos.
+2. Para cartão atrás de proxy, configurar `FITHOOK_BILLING_PROXY_IP` com o IP do último proxy que se conecta diretamente ao backend. Restringir o acesso ao backend à rede do proxy e configurar a borda para substituir `X-Real-IP` pelo IP verificado do visitante. Se houver frontend Nginx separado, ele deve receber esse cabeçalho apenas do proxy de borda confiável. O Pix independe dessa configuração.
+3. Após backup do volume, fazer o deploy do backend e do frontend que atende o domínio. O backend executa a migração ao iniciar. A configuração local sem domínio permite conferir a tela. A entrega externa precisa de HTTPS e da rota pública `POST /hooks/payments/sandbox`.
+4. Em **Configurações → Integrações → Pagamentos → Asaas**, selecionar **Sandbox**, preencher a chave de sandbox e o e-mail de alertas, escolher a conta piloto e clicar em **Salvar e testar conexão**. Inserir a chave apenas no painel. Conferir a URL e a indicação de webhook configurado.
+5. Entrar como titular da conta piloto e concluir um teste Pix e outro de cartão. Cancelar a primeira renovação simulada antes de iniciar a segunda. Após o evento, conferir **Último evento** no superadmin e **Atualizar situação** no checkout. Registrar data e resultado aqui. [Cartões de teste oficiais](https://docs.asaas.com/docs/faq-sandbox)

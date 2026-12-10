@@ -93,6 +93,15 @@ a.student-contact:hover,a.student-contact:focus-visible{background:#e2f5e9}
 .student-contact.unavailable{color:#839188}
 .student-contact .icon{width:23px;height:23px}
 .module-section{margin-top:20px}
+#billing-settings,.billing-order{max-width:42rem}
+#billing-settings form,#billing-settings label,.billing-order label{display:grid;gap:.5rem}
+#billing-settings form{gap:1rem;margin-top:1rem}
+#billing-settings input,#billing-settings select,.billing-order input{width:100%;padding:.7rem;border:1px solid var(--line);border-radius:8px;font:inherit}
+.billing-details{border-top:1px solid var(--line);padding-top:.6rem;overflow-wrap:anywhere}
+.billing-order img{max-width:100%;object-fit:contain;margin:.75rem 0}
+.billing-order .actions{margin-top:1rem;flex-wrap:wrap}
+[data-card][hidden]{display:none}
+.billing-card-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.6rem}
 .plan-catalog-foot{flex-wrap:wrap}
 .module-list{list-style:none;margin:0;padding:0}
 .module-list li{display:flex;align-items:center;gap:12px;padding:13px 20px;border-top:1px solid var(--line)}

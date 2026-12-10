@@ -30,7 +30,7 @@ const avatar = (name,id) => `<span class="avatar t${id%4}">${esc((name||'?').spl
 const labelDate = new Intl.DateTimeFormat('pt-BR',{weekday:'long',day:'numeric',month:'long',timeZone:'America/Sao_Paulo'});
 const dayFmt = new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo'});
 const timeFmt = new Intl.DateTimeFormat('pt-BR',{hour:'2-digit',minute:'2-digit',timeZone:'America/Sao_Paulo'});
-const pageHash={home:'',calendar:'#agenda',users:'#alunos',plans:'#planos',ranking:'#ranking',link:'#integracoes',directory:'#unidades',subscription:'#meu-plano'};
+const pageHash={home:'',calendar:'#agenda',users:'#alunos',plans:'#planos',ranking:'#ranking',link:'#integracoes',directory:'#unidades',subscription:'#meu-plano',checkout:'#checkout'};
 const hasModule=key=>state.modules.some(m=>m.key===key);
 const moduleTitle=key=>esc(state.modules.find(m=>m.key===key)?.name??pageNames[key]);
 let state, unit = unitPref, page=Object.keys(pageHash).find(key=>pageHash[key]===location.hash)||'home', filter='all', search='', noticeTimer, version=0;
@@ -45,7 +45,7 @@ async function api(path,body,params={}) {
   try {data=text?JSON.parse(text):{};}
   catch {
     const gateway=response.status===502||response.status===504;
-    throw Object.assign(new Error(gateway
+    throw Object.assign(new Error(gateway && !path.includes('payments/') && !path.startsWith('billing/')
       ? 'O servidor não concluiu a conexão com a TotalPass. Confira a chave do parceiro no Easypanel e tente novamente.'
       : 'Não foi possível concluir. Tente novamente em instantes.'),{status:response.status||502});
   }
@@ -600,17 +600,99 @@ function platformConnection(action,args){
     dialog.close();render();notice(removing?'Vínculo removido.':'Vínculo ativado.');
   });
 }
+async function loadBillingSettings(target,env){
+  target.innerHTML='<p>Carregando configuração…</p>';
+  try{
+    const [s,{customers}]=await Promise.all([api('admin/payments/'+env),api('admin/accounts')]);
+    if(!target.isConnected)return;
+    target.innerHTML=`<label>Ambiente<select id="billing-env"><option value="sandbox">Sandbox</option><option value="production">Produção</option></select></label>
+      <form><label>Chave de API<input type="password" name="key" autocomplete="new-password" maxlength="2048" ${s.configured?'':'required'} placeholder="${s.configured?'•••••••• · Preencha para substituir':'Cole a chave deste ambiente'}"></label>
+      <label>E-mail de alertas<input type="email" required name="email" value="${esc(s.email)}"></label>
+      ${env==='sandbox'?`<label>Conta piloto<select name="pilot"><option value="">Checkout desativado</option>${customers.map(c=>`<option value="${c.id}" ${s.pilot===c.id?'selected':''}>${esc(c.name)} · ${esc(c.email)}</option>`).join('')}</select></label>`:'<p class="sub">Nesta etapa, produção permite configurar a conexão e receber eventos. O checkout está disponível em sandbox.</p>'}
+      <div class="billing-details"><p>Credencial · ${s.configured?'Validada':'Pendente'}</p><p>Webhook · ${s.ready?'Configurado':'Pendente'}</p>
+      <p>Último evento · ${s.lastEvent?esc(new Date(s.lastEvent).toLocaleString('pt-BR')):'Aguardando'}</p>
+      ${s.url?`<small>${esc(s.url)}</small>`:'<p>Configure a origem HTTPS pública do webhook no backend.</p>'}
+      ${!s.keyReady?'<p>Configure FITHOOK_BILLING_MASTER_KEY no backend antes de salvar.</p>':''}${s.error?`<p>${esc(s.error)}</p>`:''}</div>
+      <p class="error" role="alert"></p><button class="btn primary" type="submit">${s.configured?'Salvar e sincronizar webhook':'Salvar e testar conexão'}</button></form>`;
+    const picker=target.querySelector('#billing-env');
+    picker.value=env;picker.onchange=()=>loadBillingSettings(target,picker.value);
+    target.querySelector('form').onsubmit=submit(async data=>{
+      picker.disabled=true;
+      try{
+        await api('admin/payments/'+env,{key:data.key.trim(),email:data.email,pilot:data.pilot?Number(data.pilot):null});
+        if(target.isConnected){await loadBillingSettings(target,env);notice('Conexão e webhook configurados.');}
+      }finally{picker.disabled=false;}
+    });
+  }catch(err){if(target.isConnected)target.innerHTML=`<p role="alert">${esc(err.message)}</p>${btn('reload-directory','Tentar novamente')}`;}
+}
+const billingLabels={creating:'Registrando',review:'Aguardando conferência',pending:'Aguardando cobrança',PENDING:'Aguardando pagamento',CONFIRMED:'Pagamento confirmado',RECEIVED:'Pagamento recebido',OVERDUE:'Pagamento vencido',REFUNDED:'Pagamento estornado',cancelled:'Renovação cancelada'};
+async function loadCheckout(target){
+  try{
+    const [{order},{offers}]=await Promise.all([api('billing/status'),api('billing/plans')]);
+    if(!target.isConnected)return;
+    const head='<div class="heading"><div><h1>Escolher plano</h1><p class="sub">Checkout de teste · nenhuma cobrança real.</p></div></div>';
+    if(order && order.status!=='cancelled'){
+      target.innerHTML=head+`<article class="card billing-order"><h2>${esc(order.name)}</h2><p>${platformCycles[order.cycle]} · ${money(order.cents)} · ${order.method==='PIX'?'Pix':'Cartão'}</p>
+        <p role="status"><strong>${esc(billingLabels[order.status]||order.status)}</strong></p><p>Vencimento · ${esc(shortDate(order.due))}</p>
+        ${order.qr?`<img width="208" height="208" alt="QR Code Pix de teste" src="data:image/png;base64,${esc(order.qr.image)}"><label>Pix copia e cola<input readonly value="${esc(order.qr.code)}"></label><small>Validade · ${esc(order.qr.expires)}</small><button class="btn small" data-copy-pix>Copiar código</button>`:''}
+        <div class="actions"><button class="btn" data-refresh>Atualizar situação</button>${order.canCancel?'<button class="btn small danger" data-cancel>Cancelar renovação</button>':''}</div></article>`;
+      target.querySelector('[data-refresh]').onclick=()=>loadCheckout(target);
+      const copy=target.querySelector('[data-copy-pix]');
+      if(copy)copy.onclick=async()=>{try{await navigator.clipboard.writeText(order.qr.code);notice('Código copiado.');}catch{target.querySelector('input').select();notice('Selecione e copie o código.');}};
+      const cancel=target.querySelector('[data-cancel]');
+      if(cancel)cancel.onclick=()=>{
+        modal('Cancelar renovação de teste?',form(`<p>${esc(order.name)} · ${money(order.cents)} por ${order.cycle==='monthly'?'mês':'ano'}.</p>`,'Confirmar cancelamento'));
+        dialog.querySelector('form').onsubmit=submit(async()=>{await api('billing/cancel',{id:order.id});dialog.close();render();});
+      };
+      return;
+    }
+    target.innerHTML=head+`<section class="cards plan-grid">${offers.map((q,i)=>`<article class="card plan-card"><h2>${esc(q.name)}</h2>
+      <p>${platformCycles[q.cycle]} · <strong>${money(q.cents)}</strong></p><p class="sub">${q.modules.map(esc).join(' · ')||'Sem módulos incluídos'}</p>
+      <p>Primeiro vencimento · ${esc(shortDate(q.due))}</p><button class="btn primary" data-offer="${i}">Selecionar plano</button></article>`).join('')||'<p>Nenhum plano pago disponível.</p>'}</section>`;
+    target.querySelectorAll('[data-offer]').forEach(b=>{b.onclick=()=>checkoutDialog(offers[Number(b.dataset.offer)]);});
+  }catch(err){if(target.isConnected)target.innerHTML=`<p role="alert">${esc(err.message)}</p>${btn('reload-directory','Tentar novamente')}`;}
+}
+function checkoutDialog(q){
+  const attempt=crypto.randomUUID();
+  modal('Checkout',form(`<h3>${esc(q.name)} · ${platformCycles[q.cycle]}</h3><p><strong>${money(q.cents)}</strong> por ${q.cycle==='monthly'?'mês':'ano'} · primeiro vencimento em ${esc(shortDate(q.due))}.</p>
+    <p class="sub">Homologação do plano e dos módulos incluídos. Os adicionais contratados separadamente ficam fora desta simulação.</p>
+    <label>Meio de pagamento<select name="method"><option value="PIX">Pix · QR Code a cada vencimento</option><option value="CREDIT_CARD">Cartão de crédito · assinatura</option></select></label>
+    <fieldset hidden disabled data-card><legend>Cartão fictício</legend>
+    <label>Número do cartão de teste<input name="number" required inputmode="numeric" autocomplete="off" maxlength="23" value="4444 4444 4444 4444"></label>
+    <div class="billing-card-fields"><label>Mês<input name="month" required inputmode="numeric" maxlength="2" value="12"></label>
+    <label>Ano<input name="year" required inputmode="numeric" maxlength="4" value="${new Date().getFullYear()+2}"></label>
+    <label>Código de teste<input name="ccv" type="password" required inputmode="numeric" maxlength="3" autocomplete="off" value="123"></label></div>
+    <small>Use o cartão preenchido para aprovar. Para testar recusa, use 5184 0197 4037 3151.</small></fieldset>
+    <label class="check"><input type="checkbox" required>Autorizo a simulação da assinatura pelo valor e período acima.</label>`,'Confirmar teste'));
+  const f=dialog.querySelector('form');
+  f.elements.method.onchange=()=>{const fields=f.querySelector('[data-card]');fields.hidden=fields.disabled=f.elements.method.value!=='CREDIT_CARD';};
+  f.onsubmit=submit(async data=>{
+    const card=data.method==='CREDIT_CARD'?{number:data.number,month:data.month,year:data.year,ccv:data.ccv}:undefined;
+    await api('billing/checkout',{attempt,plan:q.plan,cycle:q.cycle,cents:q.cents,due:q.due,method:data.method,card,accepted:true});
+    dialog.close();render();
+  });
+}
+
 function platformPanel(){
   page='directory';
   activeCustomer=null;
   const catalog=location.hash==='#planos-saas';
+  const settingsPaths=['#configuracoes','#configuracoes/integracoes','#configuracoes/integracoes/pagamentos','#configuracoes/integracoes/pagamentos/asaas'];
+  const setting= settingsPaths.indexOf(location.hash);
   const match=location.hash.match(/^#contas\/(\d+)$/);
-  if(!catalog && !match && location.hash!=='#contas')history.replaceState(null,'',location.pathname+location.search+'#contas');
-  app.innerHTML=`<div class="layout"><aside class="rail">${brand}<nav class="nav platform-nav" aria-label="Administração"><a class="platform-link" href="#contas" ${catalog?'':'aria-current="page"'}>${icon('directory')}Contas clientes</a>
-    <a class="platform-link" href="#planos-saas" ${catalog?'aria-current="page"':''}>${icon('plans')}Planos</a></nav></aside>
+  if(!catalog && setting<0 && !match && location.hash!=='#contas')history.replaceState(null,'',location.pathname+location.search+'#contas');
+  app.innerHTML=`<div class="layout"><aside class="rail">${brand}<nav class="nav platform-nav" aria-label="Administração"><a class="platform-link" href="#contas" ${catalog || setting>=0?'':'aria-current="page"'}>${icon('directory')}Contas clientes</a>
+    <a class="platform-link" href="#planos-saas" ${catalog?'aria-current="page"':''}>${icon('plans')}Planos</a><a class="platform-link" href="#configuracoes" ${setting>=0?'aria-current="page"':''}>${icon('link')}Configurações</a></nav></aside>
     <main class="main"><header class="top"><strong>Superadmin</strong>${btn('logout','Sair da conta','small')}</header>
     <div class="content" id="platform-content"><p class="empty">Carregando…</p></div></main></div>`;
-  if(catalog)loadPlatformPlans($('#platform-content'));
+  if(setting>=0){
+    const target=$('#platform-content'),labels=['Configurações','Integrações','Pagamentos','Asaas'];
+    target.innerHTML='<nav aria-label="Caminho">'+settingsPaths.slice(0,setting).map((path,i)=>`<a href="${path}">${labels[i]}</a> › `).join('')+'</nav>'+
+      `<div class="heading"><h1>${labels[setting]}</h1></div>`+
+      (setting<3?`<a class="btn" href="${settingsPaths[setting+1]}">${labels[setting+1]} →</a>`:'<section class="card" id="billing-settings"></section>');
+    if(setting===3)loadBillingSettings($('#billing-settings'),'sandbox');
+  }
+  else if(catalog)loadPlatformPlans($('#platform-content'));
   else loadDirectory($('#platform-content'),match?.[1]);
 }
 window.addEventListener('hashchange',()=>{if(state?.account?.superadmin)platformPanel();});
@@ -688,7 +770,8 @@ function bookingDialog(provider){
 }
 function subscriptionPage(){
   const {assignment,catalog}=state.subscription;
-  if(!assignment)return '<div class="heading"><h1>Meu plano</h1></div><section class="card"><h2>Conta sem plano vinculado</h2><p class="sub">Solicite o vínculo de um plano à administração do fithook para contratar módulos adicionais.</p></section>';
+  const choose=state.subscription.checkout?btn('choose-billing','Escolher plano · teste','primary'):'';
+  if(!assignment)return '<div class="heading"><h1>Meu plano</h1>'+choose+'</div><section class="card"><h2>Conta sem plano vinculado</h2><p class="sub">Solicite o vínculo de um plano à administração do fithook para contratar módulos adicionais.</p></section>';
   const included=catalog.filter(m=>m.enabled && m.included), extras=catalog.filter(m=>m.extra_cents!==null);
   const offers=catalog.filter(m=>m.enabled && !m.included && m.extra_cents===null);
   const extraTotal=extras.reduce((total,m)=>total+(m.enabled?m.extra_cents:0),0);
@@ -697,7 +780,7 @@ function subscriptionPage(){
       ${kind==='included'?'':`<small>${m.enabled?money(m.extra_cents??m.price_cents)+' / mês':'Suspenso na plataforma'}</small>`}</div>
       ${kind==='offer'?btn('subscribe-module:'+m.key,'Contratar','small primary'):kind==='extra'?btn('cancel-module:'+m.key,'Cancelar','small'):''}</li>`).join('')}</ul>`:`<p class="sub module-empty">${empty}</p>`}</section>`;
   }
-  return `<div class="heading"><h1>Meu plano</h1></div><section class="card"><h2>${esc(assignment.name)}</h2><p><strong>${money(assignment.price_cents)}</strong> / ${assignment.cycle==='monthly'?'mês':'ano'}</p>
+  return `<div class="heading"><h1>Meu plano</h1>${choose}</div><section class="card"><h2>${esc(assignment.name)}</h2><p><strong>${money(assignment.price_cents)}</strong> / ${assignment.cycle==='monthly'?'mês':'ano'}</p>
     ${extras.length?`<p>Adicionais ativos · ${money(extraTotal)} / mês</p>`:''}</section>
     ${section('Incluídos no plano',included,'included','Nenhum módulo ativo incluído.')}
     ${extras.length?section('Adicionais contratados',extras,'extra',''):''}
@@ -723,11 +806,12 @@ function render() {
     if(m)pages[key]=m.name;
   }
   if(state.subscription)pages.subscription='Meu plano';
-  if(!Object.hasOwn(pages,page)){page='home';history.replaceState(null,'',location.pathname+location.search);}
+  if(!Object.hasOwn(pages,page) && !(page==='checkout' && state.subscription?.checkout)){page='home';history.replaceState(null,'',location.pathname+location.search);}
   const unitOptions=state.units.map(u=>`<option value="${u.id}" ${u.id===unit?'selected':''}>${esc(u.name)}</option>`).join('');
   app.innerHTML=`<div class="layout"><aside class="rail">${brand}<nav class="nav" aria-label="Navegação principal">${Object.entries(pages).map(([key,label])=>`<button data-page="${key}" class="${page===key?'active':''}" ${page===key?'aria-current="page"':''}>${icon(state.modules.find(m=>m.key===key)?.icon??(key==='subscription'?'plans':key))}${esc(label)}</button>`).join('')}</nav><div class="railfoot"><span class="avatar">${icon('users')}</span><div>${esc(state.account?.name||'Recepção')}<small>${roleNames[state.role]}</small></div></div></aside>
-  <main class="main"><header class="top"><label class="unit">${icon('pin')}<select id="unit" aria-label="Selecionar unidade">${unitOptions}${state.account?.customer?'<option value="add">＋ Adicionar unidade</option>':''}</select></label><div class="tools">${state.account?btn('account','Minha conta','small'):'<span class="demo"><i></i>Demonstração</span>'+btn('login','Entrar','small')}</div></header><div class="content">${page==='home'?dashboard():page==='calendar'?agendaPage():page==='users'?students():page==='plans'?plansPage():page==='ranking'?rankingPage():page==='subscription'?subscriptionPage():connections()}</div></main></div>`;
+  <main class="main"><header class="top"><label class="unit">${icon('pin')}<select id="unit" aria-label="Selecionar unidade">${unitOptions}${state.account?.customer?'<option value="add">＋ Adicionar unidade</option>':''}</select></label><div class="tools">${state.account?btn('account','Minha conta','small'):'<span class="demo"><i></i>Demonstração</span>'+btn('login','Entrar','small')}</div></header><div class="content">${page==='home'?dashboard():page==='calendar'?agendaPage():page==='users'?students():page==='plans'?plansPage():page==='ranking'?rankingPage():page==='subscription'?subscriptionPage():page==='checkout'?'<section id="billing-checkout" aria-live="polite">Carregando…</section>':connections()}</div></main></div>`;
   if(page==='calendar')loadAgenda();
+  if(page==='checkout')loadCheckout($('#billing-checkout'));
 }
 const selectProvider = (value,privateOption=false) => `<label>Operadora<select name="provider">${(privateOption?['Particular','TotalPass','Wellhub']:['TotalPass','Wellhub']).map(p=>`<option ${p===value?'selected':''}>${p}</option>`).join('')}</select></label>`;
 const studentFields = (v={}) => `${contactFields()}${selectProvider(v.provider||'Particular',true)}<label class="member-field" ${!v.provider?'hidden':''}>Identificador na operadora<input name="member" maxlength="80" ${!v.provider?'disabled':'required'} value="${esc(v.member||'')}" placeholder="Ex. DEMO-107"></label>`;
@@ -829,6 +913,7 @@ document.addEventListener('click',async e=>{
     if(['login','signup','recover'].includes(action)){authDialog(action,new URLSearchParams(location.search).get('equipe')||'');return;}
     if(action==='account'){accountDialog();return;}
     if(action==='reload-directory'){render();return;}
+    if(action==='choose-billing'){page='checkout';history.replaceState(null,'',pageHash.checkout);render();return;}
     if(action==='go-platform-plans'){dialog.close();location.hash='planos-saas';return;}
     if(action==='new-platform-plan' || action==='edit-platform-plan'){platformPlanDialog(arg);return;}
     if(action==='delete-platform-plan'){deletePlatformPlanDialog(arg);return;}

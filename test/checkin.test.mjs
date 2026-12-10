@@ -222,6 +222,12 @@ test('primeira visita, presença, repetição, convites e isolamento entre unida
     assert.equal((await request('state?unit='+other.data.unit,null,owner.cookie)).status,403);
     assert.equal((await request('admin/units',null,staff.cookie)).status,403);
     const platform=(path,body)=>request('admin/accounts'+path,body,owner.cookie);
+    assert.equal((await request('admin/payments/sandbox',null,staff.cookie)).status,403);
+    assert.equal((await request('admin/payments/production',{key:'teste'},other.cookie)).status,403);
+    const settings=(await request('admin/payments/sandbox',null,owner.cookie)).data;
+    assert.equal(settings.configured,false);assert.equal(settings.ready,false);
+    assert.equal((await request('billing/plans',null,other.cookie)).status,403);
+    assert.equal((await request('billing/status',null,staff.cookie)).status,403);
     const rows=(await platform('')).data.customers;
     assert.equal(rows.length,2);
     const first=rows.find(c=>c.email===user.email), second=rows.find(c=>c.id!==first.id);

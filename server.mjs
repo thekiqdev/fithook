@@ -2,6 +2,7 @@ import { setupAccounts } from './accounts.mjs';
 import { setupPlans } from './plans.mjs';
 import { setupPlatformPlans } from './platform-plans.mjs';
 import { setupModules } from './platform-modules.mjs';
+import { setupBilling } from './billing.mjs';
 import { setupIntegrations } from './integrations.mjs';
 import { setupBookings } from './bookings.mjs';
 import { gymSettings } from './integration-settings.mjs';
@@ -47,6 +48,8 @@ function field(value, max = 80) {
 const shared = {db,one,query,run,field,reject,transaction,createUnit};
 const platformPlans=setupPlatformPlans(shared);
 const modules=setupModules(shared);
+const billing=setupBilling(shared);
+setInterval(()=>billing.reconcile().catch(()=>console.error('Falha na conciliação de pagamentos de teste.')),15000).unref();
 const accounts = setupAccounts({...shared,startBase:platformPlans.startBase},Boolean(publicOrigin));
 const operators = setupIntegrations({...shared,requireModule:modules.requireModule});
 const bookings = setupBookings({...shared,requireModule:modules.requireModule});
@@ -153,14 +156,15 @@ function state(unit, units, account, role) {
   }
   return {unit:{...unit,enrollment:has('users')?unit.enrollment:0},units,account,role,
     modules:catalog.filter(m=>has(m.key)).map(({key,name,icon})=>({key,name,icon})),
-    subscription:canManage?{assignment:platformPlans.assigned(customer),catalog:catalog.filter(m=>m.enabled || m.extra_cents!==null)}:null,
+    subscription:canManage?{assignment:platformPlans.assigned(customer),checkout:billing.enabled(customer),billingRevision:billing.revision(customer),
+      catalog:catalog.filter(m=>m.enabled || m.extra_cents!==null)}:null,
     connections:has('link')?connections:[],visits,students,ranking:has('ranking')?monthlyRanking(visits):{},
     plans:has('plans')?query('SELECT * FROM plans WHERE unit=? ORDER BY name',unit.id):[]};
 }
-async function readRaw(req) {
+async function readRaw(req,limit=8192) {
   const chunks=[];
   let size=0;
-  for await (const chunk of req) { size+=chunk.length; if (size>8192) reject(413,'Dados muito longos.'); chunks.push(chunk); }
+  for await (const chunk of req) { size+=chunk.length; if (size>limit) reject(413,'Dados muito longos.'); chunks.push(chunk); }
   return Buffer.concat(chunks);
 }
 async function readBody(req) {
@@ -184,6 +188,11 @@ async function handle(req,res) {
     res.setHeader('Referrer-Policy','no-referrer');
     if (req.method==='POST' && url.pathname.startsWith('/hooks/')) {
       if (req.headers['content-type']?.split(';')[0]!=='application/json') reject(415,'Use JSON.');
+      const paymentHook=url.pathname.match(/^\/hooks\/payments\/(sandbox|production)$/);
+      if(paymentHook){
+        billing.receive(paymentHook[1],req.headers['asaas-access-token'],await readRaw(req,128*1024));
+        return json(200,{received:true});
+      }
       const raw=await readRaw(req),signature=req.headers['x-gympass-signature'];
       if (url.pathname.startsWith('/hooks/bookings/')) {
         const event=await bookings.receive(url.pathname,raw,signature);
@@ -216,6 +225,12 @@ async function handle(req,res) {
     }
     const account=accounts.accountFor(req);
     if (publicOrigin && !account) reject(401,'Entre para acessar o painel da sua unidade.');
+    const billingSettings=url.pathname.match(/^\/api\/admin\/payments\/(sandbox|production)$/);
+    if(billingSettings){
+      accounts.requirePlatform(account);
+      const env=billingSettings[1];
+      return json(200,post?await billing.sync(env,body,account.id):billing.settings(env));
+    }
     if (!post && url.pathname==='/api/admin/units') return json(200,{units:accounts.directory(account)});
     const planRoute=url.pathname.match(/^\/api\/admin\/plans(?:\/([1-9]\d*)(\/delete)?)?$/);
     if(planRoute){
@@ -292,6 +307,22 @@ async function handle(req,res) {
     const access=units.find(u=>u.id===selected);
     if (!access) reject(403,'Você não tem acesso a esta unidade.');
     const unit=unitById(access.id), role=access.role || 'demo';
+    if(url.pathname.startsWith('/api/billing/')){
+      if(!account?.customer || account.id!==modules.owner(unit.id))reject(403,'Somente o titular pode acessar pagamentos.');
+      const customer=account.id;
+      if(!post && url.pathname==='/api/billing/plans')return json(200,{offers:billing.offers(customer)});
+      if(!post && url.pathname==='/api/billing/status')return json(200,{order:await billing.status(customer)});
+      if(post && url.pathname==='/api/billing/checkout'){
+        const peer=req.socket.remoteAddress?.replace(/^::ffff:/,'');
+        const ip=proxyMode?(peer===process.env.FITHOOK_BILLING_PROXY_IP?req.headers['x-real-ip']:null):peer;
+        return json(200,{order:await billing.checkout(customer,body,ip)});
+      }
+      if(post && url.pathname==='/api/billing/cancel'){
+        await billing.cancel(customer,body.id);
+        return json(200,{ok:true});
+      }
+      reject(404,'Endereço inexistente.');
+    }
     for(const [key,paths] of Object.entries(featureRoutes)){
       if(paths.includes(url.pathname.slice(5)))modules.requireModule(unit.id,key);
     }

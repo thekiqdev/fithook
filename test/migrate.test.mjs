@@ -54,7 +54,7 @@ test('migra uma base anterior e permite repetir sem duplicar planos ou alunos', 
   migrateDatabase(store,{demo:false});
   db.exec("UPDATE students SET whatsapp='5511999990000' WHERE id=1");
   migrateDatabase(store,{demo:false});
-  assert.equal(one('PRAGMA user_version').user_version,7);
+  assert.equal(one('PRAGMA user_version').user_version,8);
   assert.equal(one('SELECT COUNT(*) AS n FROM platform_plans WHERE is_base=1 AND monthly_cents=1990').n,1);
   assert.equal(one('SELECT COUNT(*) AS n FROM platform_modules').n,5);
   assert.equal(one('SELECT COUNT(*) AS n FROM units').n,1);
