@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
 import { createHmac } from 'node:crypto';
+import {assignTestPlan} from '../test-support/customer-plan.mjs';
 
 test('primeira visita, presença, repetição, convites e isolamento entre unidades', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'pista-test-'));
@@ -71,6 +72,11 @@ test('primeira visita, presença, repetição, convites e isolamento entre unida
   assert.equal((await request('state?unit=2',null,owner.cookie)).status,403);
   assert.equal((await request('auth/login',{...user,password:'senha-errada'})).status,401);
   const write=(path,data)=>request(path,data,owner.cookie);
+  const unassigned=(await write('state')).data;
+  assert.equal(unassigned.subscription.assignment,null);
+  assert.deepEqual(unassigned.modules,[]);
+  assert.equal((await write('module-extra',{module:'calendar',action:'subscribe',price_cents:0})).status,409);
+  const pilotPlan=assignTestPlan(dir,user.email);
   for(const module of ['calendar','ranking','plans'])assert.equal((await write('module-extra',{module,action:'subscribe',price_cents:0})).status,200);
   let result=await write('students',{name:'Aluna Teste',provider:'TotalPass',member:'TESTE-TP',whatsapp:'11988880001'});
   const holder=result.data.students[0].id;
@@ -236,6 +242,9 @@ test('primeira visita, presença, repetição, convites e isolamento entre unida
     assert.equal((await request('admin/accounts',null,other.cookie)).status,403);
     await t.test('módulos do plano, preço confirmado, contratação por titular e suspensão global',async()=>{
       const client=(path,body)=>request(path,body,other.cookie);
+      assert.equal((await platform('/'+second.id)).data.assignment,null);
+      assert.equal((await platform('/'+second.id+'/plan',{plan:pilotPlan,cycle:'monthly'})).status,200);
+      assert.equal((await client('admin/modules/calendar/enabled',{enabled:false})).status,403);
       const route='admin/modules/calendar', extra={module:'calendar',action:'subscribe',price_cents:790};
       const module={name:'Reservas',icon:'clock',price_cents:790,enabled:true};
       assert.equal((await client(route,module)).status,403);
@@ -248,15 +257,16 @@ test('primeira visita, presença, repetição, convites e isolamento entre unida
       assert.equal(purchased.data.modules.find(m=>m.key==='calendar').name,'Reservas');
       const otherUnit=(await client('units',{name:'Unidade extra',requestId:'test-modules-branch'})).data.unit.id;
       assert.equal((await client('bookings?unit='+otherUnit)).status,200);
-      assert.equal((await write(route,{...module,enabled:false,price_cents:990})).status,200);
+      assert.equal((await write(route+'/enabled',{enabled:false})).status,200);
+      assert.equal((await write(route,{name:module.name,icon:module.icon,price_cents:990})).status,200);
       assert.equal((await client('bookings')).status,403);
       assert.equal((await request('bookings',null,staff.cookie)).status,403);
-      assert.equal((await write(route,{...module,price_cents:990})).status,200);
+      assert.equal((await write(route+'/enabled',{enabled:true})).status,200);
       const retry=(await client('module-extra',extra)).data.subscription;
       assert.equal(retry.catalog.find(m=>m.key==='calendar').extra_cents,790);
       assert.equal((await client('module-extra',{...extra,action:'cancel'})).status,200);
       assert.equal((await client('bookings')).status,403);
-      const base=(await write('admin/plans')).data.plans.find(p=>p.is_base);
+      const base=(await write('admin/plans')).data.plans.find(p=>p.id===pilotPlan);
       assert.equal(base.monthly_cents,1990);
       assert.equal((await write('admin/plans/'+base.id,{...base,modules:[...base.modules,'nonexistent']})).status,400);
       await client('module-extra',{...extra,price_cents:990});
@@ -294,11 +304,10 @@ test('primeira visita, presença, repetição, convites e isolamento entre unida
       const another=(await platform('/'+first.id+'/plan',{plan,cycle:'monthly'})).data.assignment;
       assert.equal(another.trial_ends,null);
     });
-    await t.test('exclusão de planos exige superadmin e preserva o plano base e as contas vinculadas',async()=>{
+    await t.test('exclusão de planos exige superadmin e preserva as contas vinculadas',async()=>{
       const catalog=()=>write('admin/plans');
-      const base=(await catalog()).data.plans.find(p=>p.is_base);
       const remove=(p,cookie=owner.cookie)=>request('admin/plans/'+p.id+'/delete',{name:p.name},cookie);
-      assert.equal((await remove(base)).status,409);
+      assert.equal((await remove({id:pilotPlan,name:'Plano do piloto'})).status,200);
       const offer={name:'Plano temporário',monthly_cents:4990,modules:['calendar','users']};
       const plan={...offer,id:(await write('admin/plans',offer)).data.id};
       assert.equal((await remove(plan,other.cookie)).status,403);

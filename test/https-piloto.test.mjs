@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import {assignTestPlan} from '../test-support/customer-plan.mjs';
 import assert from 'node:assert/strict';
 import https from 'node:https';
 import {spawn,execFileSync} from 'node:child_process';
@@ -43,6 +44,7 @@ test('piloto HTTPS permite login e convites e compartilha o roteiro entre os per
   const credentials={email:'prof@example.test',password:'ficticia-prof-123'};
   const owner=await call('/api/auth/signup',{...credentials,name:'Professora',unitName:'JV piloto'});
   assert.equal(owner.status,200);assert.match(owner.cookie,/; Secure(?:;|$)/);
+  assignTestPlan(dir,credentials.email);
   const login=await call('/api/auth/login',credentials),session=login.cookie.split(';')[0];
   assert.equal(login.status,200);assert.match(login.cookie,/HttpOnly/);
   const state=(await call('/api/state',null,session)).data;

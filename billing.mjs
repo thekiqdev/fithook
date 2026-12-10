@@ -166,7 +166,7 @@ export function setupBilling({one,run,query,transaction,reject},env=process.env,
   function offers(owner){
     sandbox(owner);
     if(setting('sandbox').pilot!==owner)return [];
-    return query('SELECT * FROM platform_plans ORDER BY is_base DESC,name').flatMap(p=>
+    return query('SELECT * FROM platform_plans ORDER BY name,id').flatMap(p=>
       ['monthly','annual'].filter(c=>p[c+'_cents']>0).map(c=>quote(owner,p.id,c)));
   }
   async function status(owner){

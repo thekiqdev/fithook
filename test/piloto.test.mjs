@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import {assignTestPlan} from '../test-support/customer-plan.mjs';
 import assert from 'node:assert/strict';
 import {spawn, execFile} from 'node:child_process';
 import {once} from 'node:events';
@@ -39,6 +40,7 @@ test('turno fictício da JV com professor e recepção, seguido de recuperação
   const app=await start(original);servers.push(app);
   const password='senha-ficticia-do-turno';
   const owner=await app.call('auth/signup',{name:'Responsável do piloto',unitName:'JV Futevolei · Ensaio',email:'coord@example.test',password});
+  assignTestPlan(original,'coord@example.test');
   for(const module of ['plans','ranking']){
     await app.call('module-extra',{module,action:'subscribe',price_cents:0},owner.cookie);
   }

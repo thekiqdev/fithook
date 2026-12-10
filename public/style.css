@@ -112,3 +112,31 @@ a.student-contact:hover,a.student-contact:focus-visible{background:#e2f5e9}
 .module-choices .check{display:flex;gap:8px;align-items:center}
 .module-choices .icon{width:18px;height:18px}
 @media(max-width:500px){.module-list li{padding:12px;gap:8px}.module-list .btn{min-height:40px}.module-icon{width:30px;height:34px}}
+
+.settings-nav{display:grid;gap:2px;margin:0 0 8px 22px;padding-left:10px;border-left:1px solid #506355}
+.settings-nav a{display:flex;align-items:center;gap:10px;padding:10px;color:#cbd8ce;text-decoration:none;border-radius:7px;font-weight:550}
+.settings-nav a[aria-current=page],.settings-nav a:hover{background:#304638;color:white}
+.settings-nav .icon{width:17px;height:17px}
+.settings-heading small{color:var(--sub);font-weight:600}
+.settings-heading h1{margin:4px 0 0}
+.settings-body{max-width:850px}
+.settings-row{display:flex;gap:14px;align-items:center;padding:17px 22px;border-top:1px solid var(--line);color:inherit;text-decoration:none}
+.settings-row:hover{background:#f5f8f3}
+.settings-row span:nth-child(2){flex:1;min-width:0}
+.settings-row small{display:block;margin-top:4px;color:var(--sub)}
+.settings-row span:last-child{font-size:1.5rem;color:#4d6858}
+.settings-back{display:inline-block;color:#365541;margin:12px 0;text-underline-offset:3px}
+.module-switch{display:inline-flex;align-items:center;gap:9px;min-height:44px;font:inherit;color:var(--sub)}
+.module-switch i{position:relative;border-radius:20px;width:38px;height:22px;background:#748379}
+.module-switch i:after{content:'';position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:white}
+.module-switch[aria-checked=true] i{background:#306b43}
+.module-switch[aria-checked=true] i:after{left:19px}
+.settings-nav a:focus-visible,.settings-row:focus-visible,.module-switch:focus-visible{outline:2px solid #53853d;outline-offset:2px}
+@media(max-width:800px){.settings-nav{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px;margin:0;padding:5px 0;border:0}.settings-nav a{font-size:.9rem}.settings-modules .module-switch span{display:none}}
+@media(max-width:760px){
+  .layout .rail:has(.platform-nav){display:block}
+  .rail .platform-nav{display:grid;width:100%;grid-template-columns:repeat(3,minmax(0,1fr));margin-top:10px;gap:3px}
+  .platform-nav .platform-link{min-width:0;justify-content:center;font-size:.88rem;padding:10px 4px;gap:5px;text-align:center}
+  .settings-nav{justify-content:center;border-top:1px solid #3b4c40;margin-top:4px}
+}
+@media(max-width:430px){.platform-nav>.platform-link .icon{display:none}}

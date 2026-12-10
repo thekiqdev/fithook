@@ -50,7 +50,7 @@ const platformPlans=setupPlatformPlans(shared);
 const modules=setupModules(shared);
 const billing=setupBilling(shared);
 setInterval(()=>billing.reconcile().catch(()=>console.error('Falha na conciliação de pagamentos de teste.')),15000).unref();
-const accounts = setupAccounts({...shared,startBase:platformPlans.startBase},Boolean(publicOrigin));
+const accounts = setupAccounts(shared,Boolean(publicOrigin));
 const operators = setupIntegrations({...shared,requireModule:modules.requireModule});
 const bookings = setupBookings({...shared,requireModule:modules.requireModule});
 const gyms=gymSettings(shared,process.env);
@@ -244,10 +244,15 @@ async function handle(req,res) {
       if(!planRoute[1])return json(200,{plans:platformPlans.list(),modules:modules.list()});
       reject(404,'Endereço inexistente.');
     }
-    const moduleRoute=url.pathname.match(/^\/api\/admin\/modules\/([a-z]+)$/);
+    if(!post && url.pathname==='/api/admin/modules'){
+      accounts.requirePlatform(account);
+      return json(200,{modules:modules.list()});
+    }
+    const moduleRoute=url.pathname.match(/^\/api\/admin\/modules\/([a-z]+)(\/enabled)?$/);
     if(moduleRoute && post){
       accounts.requirePlatform(account);
-      modules.save(moduleRoute[1],body);
+      if(moduleRoute[2])modules.setEnabled(moduleRoute[1],body.enabled);
+      else modules.save(moduleRoute[1],body);
       return json(200,{ok:true});
     }
     if (url.pathname.startsWith('/api/admin/accounts')) {

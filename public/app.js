@@ -4,6 +4,8 @@ const $ = selector => document.querySelector(selector);
 const app = $('#app'), dialog = $('#dialog'), formContent = $('#form-content');
 const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const paths = {
+  settings:'<path d="M3 7h7m4 0h7M3 17h11m4 0h3"/><circle cx="12" cy="7" r="2"/><circle cx="16" cy="17" r="2"/>',
+  layers:'<path d="m12 3 9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5"/>',
   edit:'<path d="m15 5 4 4M4 20l4-1L20 7a2.8 2.8 0 0 0-4-4L4 15z"/>',
   whatsapp:'<path d="M20.8 11.6a9 9 0 0 1-13.2 8l-5 1.4 1.4-4.8a9 9 0 1 1 16.8-4.6Z"/><path fill="currentColor" stroke="none" d="M8.4 6.6c-.7 0-1.4 1-1.4 2 0 2.4 3.6 6.8 7.4 7.3 1.4.2 2.4-.9 2.5-1.8 0-.3 0-.5-.3-.6l-2-1c-.2-.1-.4-.1-.6.2l-.8.9c-.2.2-.4.1-.6 0-1.6-.7-2.6-1.7-3.3-3-.1-.2-.1-.3.1-.5l.7-.9c.1-.2.1-.4 0-.6L9.2 7c-.1-.4-.4-.4-.8-.4Z"/>',
   home:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
@@ -409,12 +411,9 @@ async function loadPlatformPlans(target){
       ${plans.length?`<section class="cards plan-grid">${plans.map(p=>`<article class="card plan-card"><h2>${esc(p.name)}</h2>
       ${Object.entries(platformCycles).filter(([cycle])=>p[cycle+'_cents']!==null).map(([cycle,label])=>`<p>${label} · <strong>${money(p[cycle+'_cents'])}</strong></p>`).join('')}
       <p class="sub">${p.modules.length?modules.filter(m=>p.modules.includes(m.key)).map(m=>esc(m.name)).join(' · '):'Nenhum módulo incluído'}</p>
-      <div class="plan-foot plan-catalog-foot"><small>${platformTrial(p.trial_days)}</small><div class="actions">${btn('edit-platform-plan:'+p.id,'Editar plano','small')}${p.is_base?'':btn('delete-platform-plan:'+p.id,'Excluir','small danger')}</div></div></article>`).join('')}</section>`
+      <div class="plan-foot plan-catalog-foot"><small>${platformTrial(p.trial_days)}</small><div class="actions">${btn('edit-platform-plan:'+p.id,'Editar plano','small')}${btn('delete-platform-plan:'+p.id,'Excluir','small danger')}</div></div></article>`).join('')}</section>`
       :'<div class="panel empty">Nenhum plano cadastrado.</div>'}
-      <section class="panel module-section"><div class="panel-head"><div><h2>Módulos</h2><p class="sub">Defina a disponibilidade e o preço mensal de cada adicional.</p></div></div>
-      <ul class="module-list">${modules.map(m=>`<li><span class="module-icon">${icon(m.icon)}</span><div class="module-name"><strong>${esc(m.name)}</strong><small>${money(m.price_cents)} / mês</small></div>
-      <span class="badge ${m.enabled?'confirmed':'paused'}">${m.enabled?'Ativo':'Desativado'}</span>
-      <button type="button" class="btn small" data-action="edit-module:${m.key}" aria-label="Editar módulo ${esc(m.name)}" title="Editar módulo">${icon('edit')}</button></li>`).join('')}</ul></section>`;
+      <a class="settings-back" href="#configuracoes/modulos">Gerenciar módulos</a>`;
   }catch(err){if(target.isConnected)target.innerHTML=`<p class="empty" role="alert">${esc(err.message)} ${btn('reload-directory','Tentar novamente','small')}</p>`;}
 }
 function moduleDialog(key){
@@ -422,11 +421,9 @@ function moduleDialog(key){
   if(!m)return;
   modal('Editar módulo',form(`<label>Nome<input required maxlength="80" name="name" value="${esc(m.name)}"></label>
     <label>Ícone<select name="icon" aria-label="Ícone">${Object.entries(moduleIcons).map(([key,label])=>`<option value="${key}" ${key===m.icon?'selected':''}>${label}</option>`).join('')}</select></label>
-    <label>Valor adicional mensal (R$)<input required name="price" inputmode="decimal" value="${(m.price_cents/100).toFixed(2).replace('.',',')}"></label>
-    <label class="check"><input type="checkbox" name="enabled" ${m.enabled?'checked':''}>Módulo ativo na plataforma</label>
-    <p class="sub">Desativar suspende o acesso em todas as contas, inclusive nas que já contrataram o módulo.</p>`,'Salvar módulo'));
+    <label>Valor adicional mensal (R$)<input required name="price" inputmode="decimal" value="${(m.price_cents/100).toFixed(2).replace('.',',')}"></label>`,'Salvar módulo'));
   dialog.querySelector('form').onsubmit=submit(async data=>{
-    await api('admin/modules/'+key,{name:data.name,icon:data.icon,price_cents:reaisToCents(data.price),enabled:data.enabled==='on'});
+    await api('admin/modules/'+key,{name:data.name,icon:data.icon,price_cents:reaisToCents(data.price)});
     dialog.close();render();notice('Módulo atualizado.');
   });
 }
@@ -451,7 +448,7 @@ function platformPlanDialog(id){
 }
 function deletePlatformPlanDialog(id){
   const plan=platformCatalog.find(p=>p.id===Number(id));
-  if(!plan || plan.is_base)return;
+  if(!plan)return;
   modal('Excluir plano?',`<form><p>Você quer excluir <strong>${esc(plan.name)}</strong> do catálogo? Essa ação é definitiva.</p>
     <p class="error" role="alert"></p><div class="actions">${btn('close','Cancelar')}<button type="submit" class="btn danger">Excluir plano</button></div></form>`);
   dialog.querySelector('form').onsubmit=submit(async()=>{
@@ -673,25 +670,65 @@ function checkoutDialog(q){
   });
 }
 
+async function settingsPage(target,section){
+  const detail=location.hash==='#configuracoes/integracoes/pagamentos/asaas';
+  const titles={geral:'Geral',integracoes:detail?'Asaas':'Integrações',modulos:'Módulos'};
+  target.innerHTML=`<div class="heading settings-heading"><div><small>Configurações</small><h1>${titles[section]}</h1></div></div><div class="settings-body"></div>`;
+  const body=target.querySelector('.settings-body');
+  try{
+    if(section==='geral'){
+      const {plans,modules}=await api('admin/plans');
+      if(!body.isConnected)return;
+      body.innerHTML=`<section class="panel"><div class="panel-head"><h2>Plataforma</h2></div>
+        <a class="settings-row" href="#planos-saas"><span class="module-icon">${icon('plans')}</span><span><strong>Planos da plataforma</strong><small>${plans.length} ${plans.length===1?'plano':'planos'} no catálogo</small></span><span aria-hidden="true">›</span></a>
+        <a class="settings-row" href="#configuracoes/modulos"><span class="module-icon">${icon('layers')}</span><span><strong>Módulos disponíveis</strong><small>${modules.filter(m=>m.enabled).length} de ${modules.length} ativos</small></span><span aria-hidden="true">›</span></a></section>`;
+      return;
+    }
+    if(section==='integracoes'){
+      if(detail){
+        body.innerHTML='<a class="settings-back" href="#configuracoes/integracoes">← Voltar para integrações</a><section class="card" id="billing-settings"></section>';
+        await loadBillingSettings(body.querySelector('#billing-settings'),'sandbox');
+      }else{
+        body.innerHTML=`<section class="panel"><div class="panel-head"><h2>Pagamentos</h2></div>
+          <a class="settings-row" href="#configuracoes/integracoes/pagamentos/asaas"><span class="module-icon">${icon('plans')}</span><span><strong>Asaas</strong><small>Credenciais, conta piloto e webhook</small></span><span aria-hidden="true">›</span></a></section>`;
+      }
+      return;
+    }
+    const {modules}=await api('admin/modules');
+    if(!body.isConnected)return;
+    platformModules=modules;
+    body.innerHTML=`<section class="panel"><div class="panel-head"><div><h2>Disponibilidade dos módulos</h2><p class="sub">A desativação suspende o recurso em todas as contas.</p></div></div>
+      <ul class="module-list settings-modules">${modules.map(m=>`<li><span class="module-icon">${icon(m.icon)}</span><div class="module-name"><strong>${esc(m.name)}</strong><small>${money(m.price_cents)} / mês adicional</small></div>
+      <button type="button" class="module-switch" role="switch" aria-checked="${!!m.enabled}" aria-label="Disponibilidade de ${esc(m.name)}" data-module-switch="${m.key}"><span>${m.enabled?'Ativo':'Inativo'}</span><i aria-hidden="true"></i></button>
+      <button type="button" class="btn small" data-action="edit-module:${m.key}" aria-label="Editar módulo ${esc(m.name)}">${icon('edit')}</button></li>`).join('')}</ul></section>`;
+    for(const toggle of body.querySelectorAll('[data-module-switch]'))toggle.onclick=async()=>{
+      toggle.disabled=true;
+      const enabled=toggle.getAttribute('aria-checked')!=='true';
+      try{
+        await api('admin/modules/'+toggle.dataset.moduleSwitch+'/enabled',{enabled});
+        toggle.setAttribute('aria-checked',String(enabled));
+        toggle.querySelector('span').textContent=enabled?'Ativo':'Inativo';
+        notice(enabled?'Módulo ativado.':'Módulo desativado.');
+      }catch(err){notice(err.message);}finally{toggle.disabled=false;}
+    };
+  }catch(err){if(body.isConnected)body.innerHTML=`<p role="alert">${esc(err.message)} ${btn('reload-directory','Tentar novamente','small')}</p>`;}
+}
 function platformPanel(){
   page='directory';
   activeCustomer=null;
   const catalog=location.hash==='#planos-saas';
-  const settingsPaths=['#configuracoes','#configuracoes/integracoes','#configuracoes/integracoes/pagamentos','#configuracoes/integracoes/pagamentos/asaas'];
-  const setting= settingsPaths.indexOf(location.hash);
+  const sections={'#configuracoes':'geral','#configuracoes/geral':'geral','#configuracoes/modulos':'modulos',
+    '#configuracoes/integracoes':'integracoes','#configuracoes/integracoes/pagamentos':'integracoes',
+    '#configuracoes/integracoes/pagamentos/asaas':'integracoes'};
+  const section=sections[location.hash];
   const match=location.hash.match(/^#contas\/(\d+)$/);
-  if(!catalog && setting<0 && !match && location.hash!=='#contas')history.replaceState(null,'',location.pathname+location.search+'#contas');
-  app.innerHTML=`<div class="layout"><aside class="rail">${brand}<nav class="nav platform-nav" aria-label="Administração"><a class="platform-link" href="#contas" ${catalog || setting>=0?'':'aria-current="page"'}>${icon('directory')}Contas clientes</a>
-    <a class="platform-link" href="#planos-saas" ${catalog?'aria-current="page"':''}>${icon('plans')}Planos</a><a class="platform-link" href="#configuracoes" ${setting>=0?'aria-current="page"':''}>${icon('link')}Configurações</a></nav></aside>
+  if(!catalog && !section && !match && location.hash!=='#contas')history.replaceState(null,'',location.pathname+location.search+'#contas');
+  app.innerHTML=`<div class="layout"><aside class="rail">${brand}<nav class="nav platform-nav" aria-label="Administração"><a class="platform-link" href="#contas" ${catalog || section?'':'aria-current="page"'}>${icon('directory')}Contas clientes</a>
+    <a class="platform-link" href="#planos-saas" ${catalog?'aria-current="page"':''}>${icon('plans')}Planos</a><a class="platform-link" href="#configuracoes" ${section?'aria-current="page"':''}>${icon('settings')}Configurações</a>
+    ${section?`<div class="settings-nav" role="group" aria-label="Seções de configurações">${[['geral','Geral','home'],['integracoes','Integrações','link'],['modulos','Módulos','layers']].map(([key,label,symbol])=>`<a href="#configuracoes/${key}" ${section===key?'aria-current="page"':''}>${icon(symbol)}${label}</a>`).join('')}</div>`:''}</nav></aside>
     <main class="main"><header class="top"><strong>Superadmin</strong>${btn('logout','Sair da conta','small')}</header>
     <div class="content" id="platform-content"><p class="empty">Carregando…</p></div></main></div>`;
-  if(setting>=0){
-    const target=$('#platform-content'),labels=['Configurações','Integrações','Pagamentos','Asaas'];
-    target.innerHTML='<nav aria-label="Caminho">'+settingsPaths.slice(0,setting).map((path,i)=>`<a href="${path}">${labels[i]}</a> › `).join('')+'</nav>'+
-      `<div class="heading"><h1>${labels[setting]}</h1></div>`+
-      (setting<3?`<a class="btn" href="${settingsPaths[setting+1]}">${labels[setting+1]} →</a>`:'<section class="card" id="billing-settings"></section>');
-    if(setting===3)loadBillingSettings($('#billing-settings'),'sandbox');
-  }
+  if(section)settingsPage($('#platform-content'),section);
   else if(catalog)loadPlatformPlans($('#platform-content'));
   else loadDirectory($('#platform-content'),match?.[1]);
 }

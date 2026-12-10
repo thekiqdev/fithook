@@ -6,8 +6,8 @@ O titular escolhe um plano da plataforma, confere o total e paga no site do fith
 
 ## Ponto de partida
 
-- [x] Conferir o catálogo existente. O Plano Base começa em R$ 19,90/mês. Cada plano pode oferecer preços mensal e anual, dias de teste e módulos incluídos.
-- [x] Identificar os caminhos que hoje liberam acesso imediatamente. O cadastro atribui o plano base, o superadmin pode trocar o plano e o titular pode contratar adicionais em **Meu plano**. Esses três caminhos precisam respeitar a mesma regra financeira.
+- [x] Conferir o catálogo existente. O superadmin cria os planos e define os preços mensal e anual, dias de teste e módulos incluídos.
+- [x] Identificar os caminhos de acesso. Novas contas começam sem plano. O superadmin vincula um plano e o titular pode contratar adicionais em **Meu plano**.
 - [x] Conferir a viabilidade na documentação. A API oferece assinatura com cartão, cobrança Pix com QR dinâmico e provisionamento de webhook. O checkout será desenvolvido no fithook. [Cartão recorrente](https://docs.asaas.com/docs/criando-assinatura-com-cartao-de-credito) · [Pix](https://docs.asaas.com/docs/cobrancas-via-pix) · [Webhooks por API](https://docs.asaas.com/reference/webhook)
 
 **Escopo comercial proposto:** o fithook recebe das contas clientes pela assinatura do software. Os planos de aula vendidos pelos professores aos alunos continuam no fluxo de Pix manual da unidade. As credenciais de pagamentos pertencem à plataforma.

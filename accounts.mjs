@@ -17,7 +17,7 @@ export function createPlatformLogin(run,email) {
   if (email.length>254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Informe um e-mail válido.');
   return insertAccount(run,'Superadmin',email,passwordHash(secret()));
 }
-export function setupAccounts({one,run,query,field,reject,transaction,createUnit,startBase},secureSessions=false) {
+export function setupAccounts({one,run,query,field,reject,transaction,createUnit},secureSessions=false) {
   const cookieFlags='; Path=/; HttpOnly; SameSite=Strict'+(secureSessions?'; Secure':'');
   function emailOf(value) {
     const email=field(value,254).toLowerCase();
@@ -142,7 +142,6 @@ export function setupAccounts({one,run,query,field,reject,transaction,createUnit
         const {id,recovery}=insertAccount(run,name,email,credentials);
         if (!body.code) {
           run('INSERT INTO customer_accounts(owner,name) VALUES(?,?)',id,field(body.customerName ?? name));
-          startBase(id);
         }
         const unit=body.code ? accept(id,body.code) : registerUnit(id,field(body.unitName));
         session(res,id);

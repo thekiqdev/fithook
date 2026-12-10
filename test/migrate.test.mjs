@@ -5,6 +5,31 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDatabase, migrateDatabase } from '../database.mjs';
 import { createPlatformPlanTables } from '../platform-plans.mjs';
+import {migrateModules,setupModules} from '../platform-modules.mjs';
+import {migrateBilling} from '../billing.mjs';
+
+test('v9 remove só o modelo original sem uso e preserva acesso legado',t=>{
+  for(const scenario of ['original','personalizado','vinculado','com pedido']){
+    const dir=mkdtempSync(join(tmpdir(),'fithook-catalogo-'));
+    const store=openDatabase(dir),{db,one,run}=store;
+    t.after(()=>{db.close();rmSync(dir,{recursive:true,force:true});});
+    db.exec('CREATE TABLE customer_accounts(owner INTEGER PRIMARY KEY); INSERT INTO customer_accounts VALUES(1)');
+    createPlatformPlanTables(db);migrateModules(store);migrateBilling(db);
+    db.exec(`INSERT INTO platform_plans VALUES(1,'Plano Base',1990,NULL,0,1);
+      INSERT INTO platform_plan_modules VALUES(1,'users'),(1,'link'); PRAGMA user_version=8;`);
+    if(scenario==='personalizado')run("UPDATE platform_plans SET name='Clube'");
+    if(scenario==='vinculado')run("INSERT INTO customer_plan_assignments VALUES(1,1,'monthly',1990,NULL)");
+    if(scenario==='com pedido')run(`INSERT INTO billing_orders(id,owner,plan,name,cycle,cents,method,modules,due,accepted_at,status)
+      VALUES('teste',1,1,'Plano Base','monthly',1990,'PIX','[]','2026-12-10',1,'pending')`);
+    migrateDatabase(store);migrateDatabase(store);
+    assert.equal(one('SELECT COUNT(*) AS n FROM platform_plans').n,scenario==='original'?0:1);
+    if(scenario==='vinculado')assert.equal(one('SELECT plan FROM customer_plan_assignments').plan,1);
+    const catalog=setupModules(store);
+    assert.ok(catalog.available(catalog.forCustomer(1),'users'));
+    run('INSERT INTO customer_accounts(owner) VALUES(2)');
+    assert.ok(!catalog.available(catalog.forCustomer(2),'users'));
+  }
+});
 
 test('mantém os módulos e o preço das contas migradas de um catálogo v6 com Plano Base existente',t=>{
   const dir=mkdtempSync(join(tmpdir(),'fithook-modulos-migrate-'));
@@ -17,8 +42,8 @@ test('mantém os módulos e o preço das contas migradas de um catálogo v6 com 
   migrateDatabase(store);migrateDatabase(store);
   assert.equal(one('SELECT price_cents FROM customer_plan_assignments WHERE customer=1').price_cents,3000);
   assert.equal(one('SELECT COUNT(*) AS n FROM platform_plan_modules WHERE plan=7').n,5);
-  assert.equal(one('SELECT COUNT(*) AS n FROM platform_plans').n,2);
-  assert.equal(one('SELECT monthly_cents FROM platform_plans WHERE is_base=1').monthly_cents,1990);
+  assert.equal(one('SELECT COUNT(*) AS n FROM platform_plans').n,1);
+  assert.equal(one('SELECT monthly_cents FROM platform_plans WHERE id=7').monthly_cents,3500);
 });
 
 test('acrescenta a agenda em uma base versão 1 e preserva os vínculos existentes', t=>{
@@ -54,8 +79,8 @@ test('migra uma base anterior e permite repetir sem duplicar planos ou alunos', 
   migrateDatabase(store,{demo:false});
   db.exec("UPDATE students SET whatsapp='5511999990000' WHERE id=1");
   migrateDatabase(store,{demo:false});
-  assert.equal(one('PRAGMA user_version').user_version,8);
-  assert.equal(one('SELECT COUNT(*) AS n FROM platform_plans WHERE is_base=1 AND monthly_cents=1990').n,1);
+  assert.equal(one('PRAGMA user_version').user_version,9);
+  assert.equal(one('SELECT COUNT(*) AS n FROM platform_plans').n,0);
   assert.equal(one('SELECT COUNT(*) AS n FROM platform_modules').n,5);
   assert.equal(one('SELECT COUNT(*) AS n FROM units').n,1);
   assert.equal(one('SELECT whatsapp FROM students WHERE id=1').whatsapp,'5511999990000');
