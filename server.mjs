@@ -3,6 +3,7 @@ import { setupPlans } from './plans.mjs';
 import { setupPlatformPlans } from './platform-plans.mjs';
 import { setupModules } from './platform-modules.mjs';
 import { setupBilling } from './billing.mjs';
+import { setupLedger } from './ledger.mjs';
 import { listInvoices } from './invoices.mjs';
 import { setupIntegrations } from './integrations.mjs';
 import { setupBookings } from './bookings.mjs';
@@ -50,6 +51,7 @@ const shared = {db,one,query,run,field,reject,transaction,createUnit};
 const platformPlans=setupPlatformPlans(shared);
 const modules=setupModules(shared);
 const billing=setupBilling(shared);
+const ledger=setupLedger(shared,billing.statementPage);
 setInterval(()=>billing.reconcile().catch(()=>console.error('Falha na conciliação de pagamentos de teste.')),15000).unref();
 const accounts = setupAccounts(shared,Boolean(publicOrigin));
 const operators = setupIntegrations({...shared,requireModule:modules.requireModule});
@@ -174,7 +176,7 @@ async function readBody(req) {
   catch { /* handled below */ }
   reject(400,'Dados inválidos.');
 }
-const files = {'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/whatsapp.js':['whatsapp.js','text/javascript'],'/invoices.js':['invoices.js','text/javascript'],'/style.css':['style.css','text/css']};
+const files = {'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/whatsapp.js':['whatsapp.js','text/javascript'],'/closing.js':['closing.js','text/javascript'],'/invoices.js':['invoices.js','text/javascript'],'/style.css':['style.css','text/css']};
 async function handle(req,res) {
   const json = (status, data) => {
     const body=JSON.stringify(data);
@@ -227,6 +229,11 @@ async function handle(req,res) {
     const account=accounts.accountFor(req);
     if (publicOrigin && !account) reject(401,'Entre para acessar o painel da sua unidade.');
     const billingSettings=url.pathname.match(/^\/api\/admin\/payments\/(sandbox|production)$/);
+    if(url.pathname==='/api/admin/closing'){
+      accounts.requirePlatform(account);
+      const params=url.searchParams,env=params.get('env'),month=params.get('month');
+      return json(200,post?await ledger.sync(env,month):ledger.report(env,month,Number(params.get('page')??1),params.get('category')??'all'));
+    }
     if(!post && url.pathname==='/api/admin/invoices'){
       accounts.requirePlatform(account);
       return json(200,listInvoices(shared,null,url.searchParams));

@@ -10,6 +10,7 @@ import { createIntegrationSettings } from './integration-settings.mjs';
 import { createPlatformPlanTables, migratePlanCatalog } from './platform-plans.mjs';
 import { migrateModules } from './platform-modules.mjs';
 import { migrateBilling } from './billing.mjs';
+import { migrateLedger } from './ledger.mjs';
 import { migrateInvoiceIndex } from './invoices.mjs';
 
 export const providers = ['TotalPass', 'Wellhub'];
@@ -174,6 +175,7 @@ export function migrateDatabase(store, {demo=!process.env.PISTA_PUBLIC_ORIGIN &&
       migrateInvoiceIndex(db);
       db.exec('PRAGMA user_version=10');
     }
+    migrateLedger(db);
     db.exec('COMMIT');
   } catch (err) {
     db.exec('ROLLBACK');

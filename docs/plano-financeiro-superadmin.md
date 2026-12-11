@@ -1,6 +1,6 @@
 # Financeiro do superadmin
 
-Memória de implantação do fithook · 10 de dezembro de 2026 · Primeira entrega: consulta de faturas.
+Memória de implantação do fithook · 10 de dezembro de 2026 · Entregas disponíveis em 11 de dezembro de 2026: faturas e fechamento mensal por extrato.
 
 O menu **Financeiro** deve responder a três perguntas na primeira tela: quanto entrou neste mês, quem ainda deve e quanto a carteira atual pode gerar até dezembro. A unidade de cobrança é a conta cliente. Uma conta com três unidades aparece uma única vez por fatura.
 
@@ -72,8 +72,11 @@ Usar BRL e datas brasileiras. Identificar realizado e previsão com rótulos e p
 
 ### 3. Entregar o fechamento mensal
 
-- [ ] Criar consultas em centavos para cartões de resumo, gráficos de recebido, atraso e calendário de entradas. Usar a mesma consulta-base no gráfico, na lista detalhada e no CSV.
-- [ ] Registrar movimentos com sinal e data próprios. Um estorno de fevereiro sobre um pagamento de janeiro reduz o caixa de fevereiro. Deduplicar webhooks e lançamentos de extrato para que uma tarifa ou devolução seja aplicada uma única vez.
+- [x] Abrir **Financeiro → Fechamento mensal**, selecionar ambiente e mês e sincronizar o extrato. Cada página concluída salva o progresso. A última consulta completa continua disponível durante a atualização.
+- [x] Calcular em centavos bruto, tarifas, estornos e líquido das cobranças identificadas. Mostrar os movimentos por data de caixa e o gráfico dos últimos 12 meses consultáveis. Cada valor abre sua composição. O extrato de um mês consultado sem movimento mostra zero. Um mês sem consulta aparece como lacuna.
+- [x] Mostrar os lançamentos de cobrança sem fatura correspondente e tipos desconhecidos vinculados a pagamentos em **A conferir**, fora do líquido conciliado. A vinculação passa a valer assim que a fatura estiver disponível no mesmo ambiente.
+- [ ] Acrescentar exportação CSV, faixas de atraso e calendário de entradas previstas.
+- [x] Registrar movimentos com sinal e data próprios. Um estorno de fevereiro sobre um pagamento de janeiro reduz o caixa de fevereiro. Deduplicar webhooks e lançamentos de extrato para que uma tarifa ou devolução seja aplicada uma única vez.
 
 ### 4. Entregar a projeção anual
 
@@ -88,4 +91,4 @@ Usar BRL e datas brasileiras. Identificar realizado e previsão com rótulos e p
 - [ ] Confrontar um mês completo com o extrato. Critério de aceite: diferença de R$ 0,00 nos movimentos vinculados; pendências identificadas individualmente. Conferir que os totais dos gráficos coincidem com o detalhe e que a projeção não repete o realizado.
 - [ ] Fazer backup, migrar e liberar primeiro a leitura em sandbox. Habilitar indicadores reais após homologar a conciliação de produção. Na visão de produção, exibir a cobertura disponível independentemente do volume de testes.
 
-**Primeira entrega utilizável:** lista de faturas abertas com atraso e detalhe por conta. O resumo líquido entra assim que o primeiro mês fechar com o extrato. A projeção anual entra em seguida, apoiada nos vencimentos e contratos já conferidos.
+**Homologação pendente.** Na conta piloto, sincronizar um mês com movimentação conhecida e comparar bruto, tarifas, ajustes e líquido com o extrato do mesmo período. A próxima entrega é a projeção anual dos contratos e vencimentos.

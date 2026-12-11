@@ -97,6 +97,12 @@ export function setupBilling({one,run,query,transaction,reject},env=process.env,
     }catch(err){run('UPDATE billing_settings SET error=? WHERE env=?','Falha na última sincronização.',e);throw err;}
     finally{editing.delete(e);}
   }
+  async function statementPage(env,first,last,offset){
+    const credential=setting(env)?.credential;
+    if(!credential)reject(409,'Configure a credencial de pagamentos deste ambiente em Configurações → Integrações.');
+    const params=new URLSearchParams({startDate:first,finishDate:last,limit:100,order:'asc',offset});
+    return call(env,crypt(credential,env+'/key',true),'/financialTransactions?'+params);
+  }
   function receive(e,token,raw){
     const s=setting(e);
     if(!s || typeof token!=='string')reject(403,'Notificação não autorizada.');
@@ -251,5 +257,5 @@ export function setupBilling({one,run,query,transaction,reject},env=process.env,
     await api('/subscriptions/'+encodeURIComponent(o.subscription),'DELETE');
     run("UPDATE billing_orders SET status='cancelled' WHERE id=?",id);
   }
-  return {settings,sync,receive,reconcile,enabled,revision,offers,status,checkout,cancel};
+  return {settings,sync,receive,reconcile,enabled,revision,offers,status,checkout,cancel,statementPage};
 }

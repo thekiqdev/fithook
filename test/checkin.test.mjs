@@ -262,6 +262,10 @@ test('primeira visita, presença, repetição, convites e isolamento entre unida
       assert.equal((await request('billing/invoices?env=sandbox&group=clearing',null,other.cookie)).data.openCents,0);
       assert.equal((await request('admin/invoices',null,owner.cookie)).data.count,0);
       assert.equal((await request('admin/invoices',null,other.cookie)).status,403);
+      const closing='admin/closing?env=sandbox&month=2024-01';
+      assert.equal((await request(closing,null,owner.cookie)).data.period.totals,null);
+      assert.equal((await request(closing,null,other.cookie)).status,403);
+      assert.equal((await request(closing,{},staff.cookie)).status,403);
       assert.equal((await request('billing/invoices?env=sandbox',null,staff.cookie)).status,403);
       assert.equal((await request('billing/invoices?env=sandbox&unit='+added.unit.id,null,other.cookie)).status,403);
     });
