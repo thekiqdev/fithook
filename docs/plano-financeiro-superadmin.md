@@ -80,8 +80,10 @@ Usar BRL e datas brasileiras. Identificar realizado e previsão com rótulos e p
 
 ### 4. Entregar a projeção anual
 
-- [ ] Construir a agenda de vencimentos dos contratos, respeitando datas reais de renovação, teste, cancelamento e alterações de preço com vigência futura. Excluir testes sem contratação paga confirmada da carteira comprometida.
-- [ ] Conciliar cada renovação prevista com a fatura emitida e substituir previsão por realizado quando houver crédito. Exibir separadamente o fechamento esperado do ano e o ARR.
+- [x] Liberar **Financeiro → Projeções** por ano-calendário ou janela de 12 meses a partir do mês atual. Cada mês abre a composição por conta, plano, data e origem. MRR e ARR representam a carteira na data de corte.
+- [x] Usar o crédito bruto conciliado, a fatura emitida e a renovação estimada nessa ordem. A data original de vencimento identifica a competência de uma fatura remarcada. Para cobranças pendentes sem data de crédito usar o vencimento e, no cartão, acrescentar o prazo observado quando disponível. Separar vencidas e confirmadas sem data de liquidação vigente.
+- [x] Respeitar o preço contratado, o ciclo, o fim de vigência conhecido e os cancelamentos registrados. Gerar renovações apenas quando houver evidência de pagamento na assinatura. Indicar meses com cobertura parcial do extrato.
+- [ ] Incorporar mudanças futuras de preço quando houver histórico de vigência contratual e homologar as datas com uma carteira em operação.
 - [ ] Depois de homologar a previsão base, priorizar os gráficos de evolução conforme o uso. Liberar MRR histórico e inadimplência histórica a partir de períodos que tenham dados suficientes para reconstruir a carteira na data de corte.
 
 ### 5. Homologar e publicar
@@ -91,4 +93,4 @@ Usar BRL e datas brasileiras. Identificar realizado e previsão com rótulos e p
 - [ ] Confrontar um mês completo com o extrato. Critério de aceite: diferença de R$ 0,00 nos movimentos vinculados; pendências identificadas individualmente. Conferir que os totais dos gráficos coincidem com o detalhe e que a projeção não repete o realizado.
 - [ ] Fazer backup, migrar e liberar primeiro a leitura em sandbox. Habilitar indicadores reais após homologar a conciliação de produção. Na visão de produção, exibir a cobertura disponível independentemente do volume de testes.
 
-**Homologação pendente.** Na conta piloto, sincronizar um mês com movimentação conhecida e comparar bruto, tarifas, ajustes e líquido com o extrato do mesmo período. A próxima entrega é a projeção anual dos contratos e vencimentos.
+**Homologação pendente.** Na conta piloto, sincronizar um mês com movimentação conhecida e comparar bruto, tarifas, ajustes e líquido com o extrato do mesmo período. A base local consultada em 11/12/2026 tinha zero faturas e nenhum fechamento sincronizado. A comparação com um extrato e a homologação da projeção seguem pendentes.

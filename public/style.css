@@ -197,3 +197,18 @@ a.student-contact:hover,a.student-contact:focus-visible{background:#e2f5e9}
 .closing-history .net{background:#799f26}.closing-history .negative{background:#a65246}
 .closing-history small{color:var(--sub);margin-top:4px}
 .closing-link{color:#345b41;background:none;border:0;padding:0;font:inherit;text-decoration:underline;cursor:pointer}
+
+.forecast-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:10px;padding:18px}
+.forecast-kpis>div{border:1px solid var(--line);border-radius:12px;padding:14px}.forecast-kpis>div:last-child{background:#e5f3da}
+.forecast-kpis strong{display:block;font-size:1.35rem;margin-top:8px}
+.forecast-months{margin:18px}.forecast-months h2{margin:0}
+.forecast-key{display:flex;gap:12px;flex-wrap:wrap;font-size:.85rem}
+.forecast-key span:before{content:'';display:inline-block;width:.8em;height:.8em;margin-right:4px}
+.forecast-key span:first-child:before,.forecast-track .actual{background:#365840}
+.forecast-key span:nth-child(2):before,.forecast-track .invoices{background:#81a53e}
+.forecast-key span:last-child:before,.forecast-track .renewals{background:repeating-linear-gradient(45deg,#ccd8bf 0 3px,#96a789 3px 5px)}
+.forecast-months button{width:100%;display:grid;grid-template-columns:minmax(85px,1fr) minmax(20px,3fr) minmax(80px,1fr);align-items:center;gap:8px;padding:9px 2px;border:0;border-top:1px solid var(--line);background:white;text-align:left;color:inherit;font:inherit;cursor:pointer}
+.forecast-months button:hover,.forecast-months button[aria-expanded=true]{background:#f1f5ef}
+.forecast-months small{display:block;color:var(--sub);font-size:.75rem}.forecast-months strong{text-align:right;overflow-wrap:anywhere}
+.forecast-track{display:flex;height:12px}.forecast-track i{height:100%}
+@media(max-width:480px){.account-tabs{flex-wrap:wrap}.account-tabs a{padding:8px}.forecast-months{margin:12px}}

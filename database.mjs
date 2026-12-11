@@ -10,6 +10,7 @@ import { createIntegrationSettings } from './integration-settings.mjs';
 import { createPlatformPlanTables, migratePlanCatalog } from './platform-plans.mjs';
 import { migrateModules } from './platform-modules.mjs';
 import { migrateBilling } from './billing.mjs';
+import { migrateForecast } from './forecast.mjs';
 import { migrateLedger } from './ledger.mjs';
 import { migrateInvoiceIndex } from './invoices.mjs';
 
@@ -176,6 +177,7 @@ export function migrateDatabase(store, {demo=!process.env.PISTA_PUBLIC_ORIGIN &&
       db.exec('PRAGMA user_version=10');
     }
     migrateLedger(db);
+    migrateForecast(db);
     db.exec('COMMIT');
   } catch (err) {
     db.exec('ROLLBACK');

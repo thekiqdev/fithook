@@ -1,3 +1,4 @@
+import {showForecast} from './forecast.js';
 import {showClosing} from './closing.js';
 import {showInvoices} from './invoices.js';
 import { maskWhatsApp, whatsappDigits } from './whatsapp.js';
@@ -50,7 +51,7 @@ async function api(path,body,params={}) {
   try {data=text?JSON.parse(text):{};}
   catch {
     const gateway=response.status===502||response.status===504;
-    throw Object.assign(new Error(gateway && !['admin/invoices','admin/closing'].includes(path) && !path.includes('payments/') && !path.startsWith('billing/')
+    throw Object.assign(new Error(gateway && !['admin/invoices','admin/closing','admin/forecast'].includes(path) && !path.includes('payments/') && !path.startsWith('billing/')
       ? 'O servidor não concluiu a conexão com a TotalPass. Confira a chave do parceiro no Easypanel e tente novamente.'
       : 'Não foi possível concluir. Tente novamente em instantes.'),{status:response.status||502});
   }
@@ -716,7 +717,7 @@ async function settingsPage(target,section){
 function platformPanel(){
   page='directory';
   activeCustomer=null;
-  const catalog=location.hash==='#planos-saas',closing=location.hash==='#financeiro/fechamento',finance=closing || location.hash==='#financeiro';
+  const catalog=location.hash==='#planos-saas',closing=location.hash==='#financeiro/fechamento',projection=location.hash==='#financeiro/projecoes',finance=closing || projection || location.hash==='#financeiro';
   const sections={'#configuracoes':'geral','#configuracoes/geral':'geral','#configuracoes/modulos':'modulos',
     '#configuracoes/integracoes':'integracoes','#configuracoes/integracoes/pagamentos':'integracoes',
     '#configuracoes/integracoes/pagamentos/asaas':'integracoes'};
@@ -731,9 +732,10 @@ function platformPanel(){
   if(finance){
     const target=$('#platform-content');
     target.innerHTML=`<div class="heading"><h1>Financeiro</h1></div><nav class="account-tabs" aria-label="Financeiro">
-      <a href="#financeiro" ${closing?'':'aria-current="page"'}>Faturas</a>
-      <a href="#financeiro/fechamento" ${closing?'aria-current="page"':''}>Fechamento mensal</a></nav>${closing?'<div id="closing"></div>':'<div id="invoices-list"></div>'}`;
-    if(closing)showClosing($('#closing'),{api,esc,money,shortDate});
+      <a href="#financeiro" ${closing || projection?'':'aria-current="page"'}>Faturas</a>
+      <a href="#financeiro/fechamento" ${closing?'aria-current="page"':''}>Fechamento mensal</a><a href="#financeiro/projecoes" ${projection?'aria-current="page"':''}>Projeções</a></nav>${projection?'<div id="projection"></div>':closing?'<div id="closing"></div>':'<div id="invoices-list"></div>'}`;
+    if(projection)showForecast($('#projection'),{api,esc,money,shortDate});
+    else if(closing)showClosing($('#closing'),{api,esc,money,shortDate});
     else openInvoiceList(true);
   }else if(section)settingsPage($('#platform-content'),section);
   else if(catalog)loadPlatformPlans($('#platform-content'));

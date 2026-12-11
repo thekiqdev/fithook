@@ -1,4 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { migrateForecast, saveInvoiceDates, saveTermDates } from './forecast.mjs';
 import { isIP } from 'node:net';
 
 const origins={sandbox:'https://api-sandbox.asaas.com/v3',production:'https://api.asaas.com/v3'};
@@ -21,6 +22,7 @@ export function migrateBilling(db){
   CREATE TABLE billing_invoices(payment TEXT PRIMARY KEY,order_id TEXT NOT NULL REFERENCES billing_orders(id),
     due TEXT NOT NULL,cents INTEGER NOT NULL,status TEXT NOT NULL,checked_at INTEGER NOT NULL);
   CREATE UNIQUE INDEX billing_open_order ON billing_orders(owner) WHERE ${activeOrder};`);
+  migrateForecast(db);
 }
 
 export function setupBilling({one,run,query,transaction,reject},env=process.env,request=fetch){
@@ -123,9 +125,13 @@ export function setupBilling({one,run,query,transaction,reject},env=process.env,
   function recordInvoice(o,p){
     if(!safeId(p?.id) || p.customer!==o.customer || p.subscription!==o.subscription || p.billingType!==o.method ||
       !Number.isFinite(p.value) || Math.round(p.value*100)!==o.cents || !p.dueDate || !p.status)return false;
-    run(`INSERT INTO billing_invoices VALUES(?,?,?,?,?,?) ON CONFLICT(payment) DO UPDATE SET status=excluded.status,
-      due=excluded.due,checked_at=excluded.checked_at WHERE order_id=excluded.order_id`,p.id,o.id,p.dueDate,o.cents,p.deleted?'DELETED':p.status,Date.now());
-    return true;
+    return transaction(()=>{
+      const saved=run(`INSERT INTO billing_invoices VALUES(?,?,?,?,?,?) ON CONFLICT(payment) DO UPDATE SET status=excluded.status,
+        due=excluded.due,checked_at=excluded.checked_at WHERE order_id=excluded.order_id`,p.id,o.id,p.dueDate,o.cents,p.deleted?'DELETED':p.status,Date.now());
+      if(!saved.changes)return false;
+      saveInvoiceDates(run,p);
+      return true;
+    });
   }
   let processing=false;
   async function reconcile(){
@@ -194,6 +200,7 @@ export function setupBilling({one,run,query,transaction,reject},env=process.env,
     if(sub.deleted || sub.status==='INACTIVE'){
       run("UPDATE billing_orders SET status='cancelled' WHERE id=?",o.id);return {...result,status:'cancelled'};
     }
+    saveTermDates(run,o.id,sub);
     const page=await api('/subscriptions/'+encodeURIComponent(id)+'/payments?limit=100');
     const payments=(page.data||[]).filter(p=>recordInvoice({...o,subscription:id},p))
       .sort((a,b)=>String(a.dueDate).localeCompare(String(b.dueDate)));

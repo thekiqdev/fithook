@@ -3,6 +3,7 @@ import { setupPlans } from './plans.mjs';
 import { setupPlatformPlans } from './platform-plans.mjs';
 import { setupModules } from './platform-modules.mjs';
 import { setupBilling } from './billing.mjs';
+import { forecast } from './forecast.mjs';
 import { setupLedger } from './ledger.mjs';
 import { listInvoices } from './invoices.mjs';
 import { setupIntegrations } from './integrations.mjs';
@@ -176,7 +177,7 @@ async function readBody(req) {
   catch { /* handled below */ }
   reject(400,'Dados inválidos.');
 }
-const files = {'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/whatsapp.js':['whatsapp.js','text/javascript'],'/closing.js':['closing.js','text/javascript'],'/invoices.js':['invoices.js','text/javascript'],'/style.css':['style.css','text/css']};
+const files = {'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/whatsapp.js':['whatsapp.js','text/javascript'],'/forecast.js':['forecast.js','text/javascript'],'/closing.js':['closing.js','text/javascript'],'/invoices.js':['invoices.js','text/javascript'],'/style.css':['style.css','text/css']};
 async function handle(req,res) {
   const json = (status, data) => {
     const body=JSON.stringify(data);
@@ -229,6 +230,11 @@ async function handle(req,res) {
     const account=accounts.accountFor(req);
     if (publicOrigin && !account) reject(401,'Entre para acessar o painel da sua unidade.');
     const billingSettings=url.pathname.match(/^\/api\/admin\/payments\/(sandbox|production)$/);
+    if(url.pathname==='/api/admin/forecast'){
+      accounts.requirePlatform(account);
+      if(post)reject(405,'Use GET para consultar a projeção.');
+      return json(200,forecast(shared,url.searchParams));
+    }
     if(url.pathname==='/api/admin/closing'){
       accounts.requirePlatform(account);
       const params=url.searchParams,env=params.get('env'),month=params.get('month');
