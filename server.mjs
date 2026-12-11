@@ -3,6 +3,7 @@ import { setupPlans } from './plans.mjs';
 import { setupPlatformPlans } from './platform-plans.mjs';
 import { setupModules } from './platform-modules.mjs';
 import { setupBilling } from './billing.mjs';
+import { listInvoices } from './invoices.mjs';
 import { setupIntegrations } from './integrations.mjs';
 import { setupBookings } from './bookings.mjs';
 import { gymSettings } from './integration-settings.mjs';
@@ -173,7 +174,7 @@ async function readBody(req) {
   catch { /* handled below */ }
   reject(400,'Dados inválidos.');
 }
-const files = {'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/whatsapp.js':['whatsapp.js','text/javascript'],'/style.css':['style.css','text/css']};
+const files = {'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/whatsapp.js':['whatsapp.js','text/javascript'],'/invoices.js':['invoices.js','text/javascript'],'/style.css':['style.css','text/css']};
 async function handle(req,res) {
   const json = (status, data) => {
     const body=JSON.stringify(data);
@@ -226,6 +227,10 @@ async function handle(req,res) {
     const account=accounts.accountFor(req);
     if (publicOrigin && !account) reject(401,'Entre para acessar o painel da sua unidade.');
     const billingSettings=url.pathname.match(/^\/api\/admin\/payments\/(sandbox|production)$/);
+    if(!post && url.pathname==='/api/admin/invoices'){
+      accounts.requirePlatform(account);
+      return json(200,listInvoices(shared,null,url.searchParams));
+    }
     if(billingSettings){
       accounts.requirePlatform(account);
       const env=billingSettings[1];
@@ -315,6 +320,7 @@ async function handle(req,res) {
     if(url.pathname.startsWith('/api/billing/')){
       if(!account?.customer || account.id!==modules.owner(unit.id))reject(403,'Somente o titular pode acessar pagamentos.');
       const customer=account.id;
+      if(!post && url.pathname==='/api/billing/invoices')return json(200,listInvoices(shared,customer,url.searchParams));
       if(!post && url.pathname==='/api/billing/plans')return json(200,{offers:billing.offers(customer)});
       if(!post && url.pathname==='/api/billing/status')return json(200,{order:await billing.status(customer)});
       if(post && url.pathname==='/api/billing/checkout'){

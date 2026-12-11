@@ -1,6 +1,6 @@
 # Financeiro do superadmin
 
-Memória de implantação do fithook · 10 de dezembro de 2026 · Planejamento
+Memória de implantação do fithook · 10 de dezembro de 2026 · Primeira entrega: consulta de faturas.
 
 O menu **Financeiro** deve responder a três perguntas na primeira tela: quanto entrou neste mês, quem ainda deve e quanto a carteira atual pode gerar até dezembro. A unidade de cobrança é a conta cliente. Uma conta com três unidades aparece uma única vez por fatura.
 
@@ -14,7 +14,15 @@ Adicionar **Financeiro** ao menu lateral principal do superadmin, com três dest
 - **Faturas.** Abrir em **Em aberto**, com abas para **A vencer**, **Vencidas**, **A liquidar**, **Recebidas** e **Todas**. A lista aberta começa pelas vencidas mais antigas, seguidas das próximas a vencer. A visão inicial inclui dívidas de meses anteriores.
 - **Projeções.** Exibir o ano selecionado mês a mês, com realizado até a data de corte, previsão dos meses seguintes, total esperado até dezembro e premissas utilizadas. Permitir também a janela móvel de 12 meses.
 
-### Lista de faturas
+### Área do cliente
+
+- [x] Mostrar o nome da conta no rodapé do menu. O titular abre **Minha conta → Resumo**, com titular, unidade selecionada e plano atual.
+- [x] Em **Planos**, reunir o plano contratado, periodicidade, valor, módulos e adicionais. Manter o acesso ao checkout para a conta piloto.
+- [x] Em **Faturas**, listar as cobranças da assinatura da conta, inclusive as de planos anteriores. A lista é compartilhada pelas unidades da conta e o backend valida a titularidade. A equipe mantém acesso ao próprio resumo.
+- [x] Entregar busca por plano ou identificador, filtros de ambiente, situação, vencimento e meio de pagamento, total em aberto dos resultados, paginação e detalhes. A data de última consulta indica quando a situação foi verificada.
+- [ ] Depois da homologação de produção, disponibilizar pagamento de uma fatura específica por Pix e comprovante de recebimento conforme a confirmação financeira.
+
+### Lista de faturas do superadmin
 
 Cada linha traz conta cliente, plano ou adicional na data da contratação, competência, vencimento, valor original, saldo aberto, meio de pagamento, situação e dias de atraso. Mostrar quantidade e soma do saldo dos resultados **antes da paginação**. No celular, priorizar conta, saldo, vencimento e situação.
 
@@ -57,6 +65,8 @@ Usar BRL e datas brasileiras. Identificar realizado e previsão com rótulos e p
 
 ### 2. Entregar a fila de cobrança
 
+- [x] Disponibilizar **Financeiro → Faturas** com visão inicial em aberto, totais antes da paginação, vencidas primeiro, detalhe e atalho para a conta. A migração v10 identifica pedidos anteriores como sandbox. A visão de produção aguarda importação e conciliação de cobranças reais.
+
 - [ ] Criar rotas de consulta restritas ao superadmin para listar faturas, abrir o detalhe e obter totais. Aplicar no servidor filtros, paginação e ambiente. Indexar ambiente, conta, vencimento, status e data de crédito.
 - [ ] Construir lista, detalhe, atalhos e estados de carregamento, vazio, erro e dados desatualizados. Validar no celular o caminho **Financeiro → Vencidas → Fatura → Conta cliente**.
 
@@ -74,7 +84,7 @@ Usar BRL e datas brasileiras. Identificar realizado e previsão com rótulos e p
 ### 5. Homologar e publicar
 
 - [ ] Em sandbox, testar Pix recebido, cartão confirmado em um mês e creditado no seguinte, anuidade, renovação já faturada, mensalidade vencida, teste grátis, cancelamento, estorno parcial e total, contestação e webhook repetido.
-- [ ] Testar conta com várias unidades, preços antigos, filtros combinados e paginação. Confirmar que titular, professor, recepção e visitante recebem acesso negado inclusive por URL direta.
+- [ ] Homologar no piloto uma conta com várias unidades, preços antigos, filtros combinados e paginação. No menu Financeiro, autorizar somente o superadmin. Em Minha conta, validar as faturas do próprio titular e o bloqueio para equipe e visitantes.
 - [ ] Confrontar um mês completo com o extrato. Critério de aceite: diferença de R$ 0,00 nos movimentos vinculados; pendências identificadas individualmente. Conferir que os totais dos gráficos coincidem com o detalhe e que a projeção não repete o realizado.
 - [ ] Fazer backup, migrar e liberar primeiro a leitura em sandbox. Habilitar indicadores reais após homologar a conciliação de produção. Na visão de produção, exibir a cobertura disponível independentemente do volume de testes.
 

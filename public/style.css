@@ -140,3 +140,44 @@ a.student-contact:hover,a.student-contact:focus-visible{background:#e2f5e9}
   .settings-nav{justify-content:center;border-top:1px solid #3b4c40;margin-top:4px}
 }
 @media(max-width:430px){.platform-nav>.platform-link .icon{display:none}}
+
+.account-entry{color:#edf5ee;text-decoration:none;min-width:0}
+.account-entry strong{overflow-wrap:anywhere}
+.account-entry:hover strong,.account-entry:focus-visible strong{text-decoration:underline}
+.account-tabs{display:flex;gap:5px;margin:0 0 18px;border-bottom:1px solid var(--line)}
+.account-tabs a{color:#536558;text-decoration:none;padding:10px 16px;border-bottom:3px solid transparent}
+.account-tabs a[aria-current=page]{color:#203d2c;border-color:#447444;font-weight:700}
+.account-actions,.invoice-filters,.invoice-totals,.invoice-pagination{padding:14px 22px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.invoice-filters{align-items:end;border-bottom:1px solid var(--line)}
+.invoice-filters label{display:grid;gap:5px;font-size:.87rem;color:var(--sub);min-width:0}
+.invoice-filters input,.invoice-filters select{max-width:100%;padding:8px 12px;border-radius:8px;border:1px solid var(--line);background-color:white;font:inherit}
+.invoice-filters select{padding-right:25px}
+.invoice-totals,.invoice-pagination{justify-content:space-between}
+.invoice-table{min-width:570px}
+.invoice-table small{display:block;color:var(--sub);margin-top:4px}
+.invoice-table a{color:#345b41}
+.invoice-status{display:inline-block;padding:4px 8px;border-radius:8px;background:#edf2eb;color:#435246;white-space:nowrap}
+.invoice-status.late{background:#fce9e6;color:#8a3027}.invoice-status.received{background:#e3f4e7;color:#30563a}
+.invoice-detail{margin:0;padding:4px 20px 12px}
+.invoice-detail div{display:flex;justify-content:space-between;align-items:baseline;gap:15px;padding:9px 0;border-bottom:1px solid var(--line)}
+.invoice-detail dt{color:var(--sub)}.invoice-detail dd{margin:0;text-align:right;overflow-wrap:anywhere}
+@media(max-width:760px){
+  .layout .rail:has(.account-entry){flex-wrap:wrap}
+  .rail .account-entry{display:flex;flex:1 0 100%;margin:4px 0 0;padding:8px 0 0;gap:8px}
+  .account-entry .avatar{width:32px;height:32px}
+}
+@media(max-width:580px){
+  .invoice-filters{display:grid;grid-template-columns:1fr 1fr;padding:12px}
+  .invoice-panel .table-wrap{overflow-x:auto}.invoice-table{min-width:510px}
+  .invoice-totals,.invoice-pagination{padding:12px}
+}
+@media(max-width:580px){
+ .invoice-panel .invoice-table{display:block;min-width:0}
+ .invoice-table thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+ .invoice-table tbody,.invoice-table tr{display:block}
+ .invoice-table tr{border-top:1px solid var(--line);padding:8px 12px}
+ .invoice-table td,.invoice-table td:first-child,.invoice-table td:last-child{display:block;border:0;padding:5px 0;text-align:right;overflow-wrap:anywhere}
+ .invoice-table td[data-label]{display:grid;grid-template-columns:82px minmax(0,1fr);align-items:center;gap:1px 10px}
+ .invoice-table td[data-label]:before{content:attr(data-label);color:var(--sub);font-size:.84rem;text-align:left}
+ .invoice-table td small{grid-column:2}.invoice-table .invoice-status{justify-self:end}
+}

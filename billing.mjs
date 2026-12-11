@@ -118,7 +118,7 @@ export function setupBilling({one,run,query,transaction,reject},env=process.env,
     if(!safeId(p?.id) || p.customer!==o.customer || p.subscription!==o.subscription || p.billingType!==o.method ||
       !Number.isFinite(p.value) || Math.round(p.value*100)!==o.cents || !p.dueDate || !p.status)return false;
     run(`INSERT INTO billing_invoices VALUES(?,?,?,?,?,?) ON CONFLICT(payment) DO UPDATE SET status=excluded.status,
-      due=excluded.due,checked_at=excluded.checked_at WHERE order_id=excluded.order_id`,p.id,o.id,p.dueDate,o.cents,p.status,Date.now());
+      due=excluded.due,checked_at=excluded.checked_at WHERE order_id=excluded.order_id`,p.id,o.id,p.dueDate,o.cents,p.deleted?'DELETED':p.status,Date.now());
     return true;
   }
   let processing=false;

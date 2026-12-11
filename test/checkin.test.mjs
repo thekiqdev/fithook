@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { once } from 'node:events';
 import { createHmac } from 'node:crypto';
 import {assignTestPlan} from '../test-support/customer-plan.mjs';
+import {openDatabase} from '../database.mjs';
 
 test('primeira visita, presença, repetição, convites e isolamento entre unidades', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'pista-test-'));
@@ -238,6 +239,32 @@ test('primeira visita, presença, repetição, convites e isolamento entre unida
     assert.equal(rows.length,2);
     const first=rows.find(c=>c.email===user.email), second=rows.find(c=>c.id!==first.id);
     assert.equal(first.unit_count,2);
+    await t.test('faturas consolidadas por conta, com ambiente e acesso por perfil',async()=>{
+      const fixture=openDatabase(dir);
+      try{
+        for(const [customer,id] of [[first,'alpha'],[second,'beta']]){
+          fixture.run(`INSERT INTO billing_orders(id,owner,plan,name,cycle,cents,method,modules,due,accepted_at,status)
+            VALUES(?, ?, ?, 'Piloto', 'monthly', 2000,'PIX','[]','2020-01-01',0,'cancelled')`,id,customer.id,pilotPlan);
+          fixture.run("INSERT INTO billing_invoices VALUES(?,?,'2020-01-01',2000,'PENDING',1000)",id+'-late',id);
+          fixture.run("INSERT INTO billing_invoices VALUES(?,?,'2020-02-01',2000,'CONFIRMED',1000)",id+'-clearing',id);
+        }
+        for(let n=0;n<21;n++)fixture.run("INSERT INTO billing_invoices VALUES(?,'beta','2099-01-01',2000,'PENDING',1000)",'beta-'+n);
+      }finally{fixture.db.close();}
+      const global=await request('admin/invoices?env=sandbox',null,owner.cookie);
+      assert.equal(global.status,200);assert.equal(global.data.count,23);assert.equal(global.data.openCents,46000);
+      assert.equal(global.data.rows[0].bucket,'late');assert.equal(global.data.rows.length,20);
+      const secondPage=await request('billing/invoices?env=sandbox&group=open&page=2&owner='+first.id,null,other.cookie);
+      assert.equal(secondPage.data.count,22);assert.equal(secondPage.data.rows.length,2);
+      assert.ok(secondPage.data.rows.every(r=>r.payment.startsWith('beta-') && !Object.hasOwn(r,'account')));
+      assert.equal((await request('billing/invoices?env=sandbox&q=alpha',null,other.cookie)).data.count,0);
+      assert.equal((await request('billing/invoices?env=sandbox&from=2020-01-01&to=2020-01-01',null,other.cookie)).data.count,1);
+      assert.equal((await request('billing/invoices?from=2026-02-31',null,other.cookie)).status,400);
+      assert.equal((await request('billing/invoices?env=sandbox&group=clearing',null,other.cookie)).data.openCents,0);
+      assert.equal((await request('admin/invoices',null,owner.cookie)).data.count,0);
+      assert.equal((await request('admin/invoices',null,other.cookie)).status,403);
+      assert.equal((await request('billing/invoices?env=sandbox',null,staff.cookie)).status,403);
+      assert.equal((await request('billing/invoices?env=sandbox&unit='+added.unit.id,null,other.cookie)).status,403);
+    });
     assert.equal((await request('units',add,staff.cookie)).status,403);
     assert.equal((await request('admin/accounts',null,other.cookie)).status,403);
     await t.test('módulos do plano, preço confirmado, contratação por titular e suspensão global',async()=>{
