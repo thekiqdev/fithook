@@ -177,7 +177,14 @@ async function readBody(req) {
   catch { /* handled below */ }
   reject(400,'Dados inválidos.');
 }
-const files = {'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/whatsapp.js':['whatsapp.js','text/javascript'],'/forecast.js':['forecast.js','text/javascript'],'/closing.js':['closing.js','text/javascript'],'/invoices.js':['invoices.js','text/javascript'],'/style.css':['style.css','text/css']};
+const files = {
+  '/landing.js':['landing.js','text/javascript'],
+  '/landing.css':['landing.css','text/css'],
+  '/dm-sans.woff2':['dm-sans.woff2','font/woff2'],
+  '/dm-sans-license.txt':['dm-sans-license.txt','text/plain'],
+  '/futevolei.webp':['futevolei.webp','image/webp'],
+  '/boxe.webp':['boxe.webp','image/webp'],
+  '/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/whatsapp.js':['whatsapp.js','text/javascript'],'/forecast.js':['forecast.js','text/javascript'],'/closing.js':['closing.js','text/javascript'],'/invoices.js':['invoices.js','text/javascript'],'/style.css':['style.css','text/css']};
 async function handle(req,res) {
   const json = (status, data) => {
     const body=JSON.stringify(data);
@@ -226,6 +233,13 @@ async function handle(req,res) {
       modules.requireModule(unit.id,'users');
       if (post) transaction(() => addStudent(unit,body));
       return json(200,{name:unit.name,enrollment:!!unit.enrollment});
+    }
+    if(!post && url.pathname==='/api/public/plans'){
+      const enabled=new Map(modules.list().filter(m=>m.enabled).map(m=>[m.key,m.name]));
+      const plans=platformPlans.list().map(({name,monthly_cents,annual_cents,trial_days,modules})=>({
+        name,monthly_cents,annual_cents,trial_days,modules:modules.filter(key=>enabled.has(key)).map(key=>enabled.get(key))
+      }));
+      return json(200,{plans});
     }
     const account=accounts.accountFor(req);
     if (publicOrigin && !account) reject(401,'Entre para acessar o painel da sua unidade.');

@@ -1,3 +1,4 @@
+import {showLanding} from './landing.js';
 import {showForecast} from './forecast.js';
 import {showClosing} from './closing.js';
 import {showInvoices} from './invoices.js';
@@ -375,7 +376,8 @@ function authDialog(mode,inviteCode='') {
     if(inviteCode&&!recover)data.code=inviteCode;
     const result=await api('auth/'+mode,data);
     unit=result.unit;localStorage.setItem('pista.unit',unit);page=pageFromHash();search='';filter='all';
-    if(inviteCode&&!recover)history.replaceState(null,'','/');
+    if((inviteCode&&!recover) || app.querySelector('.landing') && page==='home')history.replaceState(null,'','/');
+    window.scrollTo(0,0);
     await refresh(true);
     dialog.close();
     if(result.recovery) modal('Guarde seu código de recuperação',`<p class="sub">Use este código para criar uma nova senha se perder o acesso à conta.</p><label class="recovery">Código de recuperação<input readonly value="${esc(result.recovery)}"></label>${btn('close','Concluir','primary')}`);
@@ -884,6 +886,10 @@ function modal(title,content) {
   dialog.setAttribute('aria-labelledby','dlg-title');dialog.showModal();
 }
 function form(inner,submit) {return `<form>${inner}<p class="error" role="alert"></p><button class="btn primary" type="submit">${submit}</button></form>`;}
+function landing(signedIn=false) {
+  state=null;
+  showLanding(app,{brand,icon,avatar,esc,money,signedIn});
+}
 async function refresh(force=false) {
   const ticket=++version;
   let data;
@@ -892,10 +898,15 @@ async function refresh(force=false) {
     if(ticket!==version)return;
     state=null;unit=null;localStorage.removeItem('pista.unit');
     if(dialog.open)dialog.close();
-    app.innerHTML=`<main class="invite-page">${brand}<section class="card"><h1>Acesso da equipe</h1><p class="sub">Entre para abrir o painel da sua unidade.</p><div class="auth-links">${btn('login','Entrar','primary')}${btn('signup','Criar conta')}</div></section></main>`;
+    landing();
     return;
   }
   if(ticket!==version)return;
+  const params=new URLSearchParams(location.search);
+  if(!params.has('equipe') && (params.has('inicio') || (!data.account && !params.has('demo') && page==='home' && location.hash!=='#turno'))){
+    landing(Boolean(data.account));
+    return;
+  }
   const changed=JSON.stringify(state)!==JSON.stringify(data);
   state=data;unit=data.unit?.id ?? null;if(force||changed)render();
 }
@@ -994,7 +1005,14 @@ document.addEventListener('click',async e=>{
       const result=await api('auth/join',{code:new URLSearchParams(location.search).get('equipe')});
       unit=result.unit;localStorage.setItem('pista.unit',unit);history.replaceState(null,'','/');await refresh(true);dialog.close();return;
     }
-    if(action==='logout'){await api('auth/logout',{});unit=null;localStorage.removeItem('pista.unit');page='home';await refresh(true);dialog.close();return;}
+    if(action==='logout'){
+      await api('auth/logout',{});
+      unit=null;localStorage.removeItem('pista.unit');page='home';
+      history.replaceState(null,'','/');
+      await refresh(true);
+      window.scrollTo({top:0,behavior:'instant'});
+      dialog.close();return;
+    }
     if(action==='createplan'){planDialog();return;}
     if(action==='assign'){assignDialog(arg);return;}
     if(action==='student-plan'){assignDialog(null,Number(arg));return;}
