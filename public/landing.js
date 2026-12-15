@@ -1,16 +1,18 @@
 const features = [
-  {icon:'check',title:'Check-ins',unit:'Equipe Jiu-Jítsu',description:'O aluno faz o check-in na TotalPass ou no Wellhub. Assim que você registra a presença, o fithook envia a confirmação automaticamente.',
+  {icon:'check',example:'check',title:'Check-ins',unit:'Equipe Jiu-Jítsu',description:'O aluno faz o check-in na TotalPass ou no Wellhub. Assim que você registra a presença, o fithook envia a confirmação automaticamente.',
     heading:'Entradas de hoje',columns:['Aluno','Origem','Situação'],rows:[
       ['Ana Lima','TotalPass','Confirmado'],['Bia Santos','Wellhub','Confirmado'],['Léo Ramos','Particular','Confirmado'],['Rafa Costa','TotalPass','Confirmado']]},
-  {icon:'calendar',title:'Agenda',unit:'Arena Futevôlei',description:'Consulte as reservas recebidas pelas integrações e acompanhe os cancelamentos antes de preparar a aula.',
+  {icon:'calendar',example:'calendar',title:'Agenda',unit:'Arena Futevôlei',description:'Consulte as reservas recebidas pelas integrações e acompanhe os cancelamentos antes de preparar a aula.',
     heading:'Reservas de hoje',columns:['Aluno','Horário','Situação'],rows:[
       ['Bia Santos','07:00','Confirmada'],['Léo Ramos','08:00','Cancelada'],['Ana Lima','16:30','Confirmada'],['Rafa Costa','18:00','Confirmada']]},
   {icon:'users',title:'Alunos',unit:'Arena Futevôlei',description:'Encontre o contato de WhatsApp, consulte o plano de cada aluno e acompanhe o ranking de frequência do mês.',
     heading:'Ranking do mês',columns:['Aluno','Posição','Presenças'],rows:[
       ['Bia Santos','1º','14 aulas'],['Rafa Costa','2º','12 aulas'],['Ana Lima','3º','10 aulas'],['Léo Ramos','4º','8 aulas']]},
-  {icon:'plans',title:'Planos de aula',unit:'Boxe particular',description:'Crie mensalidades e aulas avulsas, registre os pagamentos por Pix e acompanhe o saldo de aulas particulares.',
+  {icon:'layers',example:'plans',title:'Planos de aula',unit:'Boxe particular',description:'Crie mensalidades e aulas avulsas, registre os pagamentos por Pix e acompanhe o saldo de aulas particulares.',
     heading:'Planos da turma',columns:['Aluno','Plano','Saldo'],rows:[
-      ['Léo Ramos','Avulsa','1 aula'],['Ana Lima','Mensal','6 aulas'],['Bia Santos','Mensal','4 aulas'],['Rafa Costa','Avulsa','2 aulas']]}
+      ['Léo Ramos','Avulsa','1 aula'],['Ana Lima','Mensal','6 aulas'],['Bia Santos','Mensal','4 aulas'],['Rafa Costa','Avulsa','2 aulas']]},
+  {icon:'plans',title:'Pagamento online',unit:'Arena Futevôlei',demo:paymentDemo,
+    description:'Veja como seria receber a mensalidade de um aluno por Pix ou cartão. Hoje, a unidade registra os pagamentos de aulas por Pix manualmente.'}
 ];
 
 const classes = [
@@ -21,6 +23,33 @@ const classes = [
   {title:'Aulas particulares',photo:'boxe',feature:'plans',action:'Ver planos de aula',
     text:'Terminou o treino? Registre a aula e confira quantas sessões ainda restam para o aluno.'}
 ];
+
+function paymentDemo(panel,{icon,avatar,money}){
+  const amount=money(15000);
+  panel.insertAdjacentHTML('beforeend',`<div class="lp-payment">
+    <div class="lp-payment-heading"><h3>Mensalidade de futevôlei</h3><span>Prévia</span></div>
+    <div class="lp-payment-student">
+      <div class="person">${avatar('Ana Lima',1)}Ana Lima</div><strong>${amount}</strong>
+    </div>
+    <fieldset><legend>Forma de pagamento</legend>
+      <label><input type="radio" name="lp-method" value="Pix" checked>Pix</label>
+      <label><input type="radio" name="lp-method" value="cartão de crédito">Cartão de crédito</label>
+    </fieldset>
+    <div class="lp-result" role="status"></div>
+    <button type="button" class="lp-button">Simular pagamento</button>
+    <small>Simulação sem cobrança real</small>
+  </div>`);
+  const methods=panel.querySelector('fieldset');
+  const result=panel.querySelector('.lp-result');
+  const action=panel.querySelector('.lp-payment button');
+  action.onclick=()=>{
+    const confirmed=!methods.hidden;
+    const method=methods.querySelector(':checked').value;
+    methods.hidden=confirmed;
+    result.innerHTML=confirmed?`<span>${icon('check')}</span><div><strong>Pagamento confirmado</strong><p>${amount} por ${method}</p></div>`:'';
+    action.textContent=confirmed?'Simular novamente':'Simular pagamento';
+  };
+}
 
 function checkinDemo(panel,icon){
   const status=panel.querySelector('tbody .badge');
@@ -139,18 +168,23 @@ export function showLanding(app,{brand,icon,avatar,esc,money,signedIn}) {
     root.querySelector('.lp-description').textContent=feature.description;
     const panel=root.querySelector('.lp-preview');
     delete panel.dataset.stage;
-    panel.innerHTML=`<div class="lp-preview-top">${brand}<span>${icon('pin')} ${feature.unit}</span></div>
+    panel.innerHTML=`<div class="lp-preview-top">${brand}<span>${icon('pin')} ${feature.unit}</span></div>`;
+    if(feature.demo){
+      feature.demo(panel,{icon,avatar,money});
+      return;
+    }
+    panel.insertAdjacentHTML('beforeend',`
       ${index===0?`<div class="lp-flow"><div class="lp-event" role="status" aria-atomic="true"></div>
         <button class="lp-replay" aria-label="Rever animação do check-in">Rever</button></div>`:''}
       <h3>${feature.heading}</h3><table><thead><tr>${feature.columns.map(label=>`<th>${label}</th>`).join('')}</tr></thead>
       <tbody>${feature.rows.map(([name,source,status],i)=>`<tr><td><div class="person">${avatar(name,i+1)}${name}</div></td><td>${source}</td>
-        <td>${index<2?`<span class="badge ${status.startsWith('Confirmad')?'confirmed':''}">${status}</span>`:status}</td></tr>`).join('')}</tbody></table>`;
+        <td>${index<2?`<span class="badge ${status.startsWith('Confirmad')?'confirmed':''}">${status}</span>`:status}</td></tr>`).join('')}</tbody></table>`);
     if(index===0)stopDemo=checkinDemo(panel,icon);
   }
   options.forEach((option,i)=>option.onclick=()=>preview(i));
   for(const link of root.querySelectorAll('[data-example]')){
     link.onclick=()=>{
-      const index=features.findIndex(feature=>feature.icon===link.dataset.example);
+      const index=features.findIndex(feature=>feature.example===link.dataset.example);
       preview(index);
       options[index].focus({preventScroll:true});
     };

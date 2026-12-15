@@ -62,6 +62,24 @@
 .lp-preview td,.lp-preview th{padding:13px 15px;white-space:normal}
 .lp-preview td{font-size:.93rem}
 .lp-preview .person{font-weight:600}
+.lp-payment{padding:clamp(14px,2vw,26px);display:grid;gap:20px}
+.lp-payment-heading,.lp-payment-student,.lp-result:not(:empty),.lp-payment label{display:flex;align-items:center;gap:10px}
+.lp-payment-heading,.lp-payment-student{justify-content:space-between}
+.lp-payment-heading h3{padding:0;text-wrap:balance}
+.lp-payment-heading span{background:#eef3eb;color:#44671b;padding:5px 10px;border-radius:20px;font-size:.83rem;font-weight:700}
+.lp-payment-student{padding-bottom:18px;border-bottom:1px solid var(--line)}
+.lp-payment-student strong{font-size:1.35rem;letter-spacing:-.04em;white-space:nowrap}
+.lp-payment fieldset{min-width:0;border:0;margin:0;padding:0}
+.lp-payment legend{font-weight:650;padding:0;margin-bottom:8px}
+.lp-payment label{padding:11px;border:1px solid var(--line);border-radius:10px;cursor:pointer}
+.lp-payment label+label{margin-top:8px}
+.lp-payment label:has(:checked){background:#f2fbe7;border-color:#80a94c}
+.lp-payment input{margin:0;width:17px;height:17px;accent-color:#31563b}
+.lp-result:empty{display:none}
+.lp-result:not(:empty){min-height:130px;justify-content:center;padding:14px;background:#ecf9df;border-radius:14px}
+.lp-result span{display:grid;place-items:center;flex:none;background:var(--accent);border-radius:50%;width:38px;height:38px}
+.lp-result p,.lp-payment small{color:var(--sub)}
+.lp-payment small{text-align:center;margin-top:-9px}
 .lp-flow,.lp-event,.lp-classes a{display:flex;align-items:center;gap:12px}
 .lp-flow{min-height:78px;justify-content:space-between;background:#f4f7f2;padding:12px 16px;position:relative}
 .lp-event>span,.lp-replay{display:grid;place-items:center;border-radius:50%;width:38px;height:38px;flex-shrink:0}
@@ -167,6 +185,7 @@
   .lp-example{padding-inline:6px}.lp-preview td,.lp-preview th{padding-inline:5px}
 }
 @media(prefers-reduced-motion:no-preference){
+  .lp-result:not(:empty) span{animation:lp-checked .52s ease-out both}
   .lp-preview[data-stage=new] tbody tr:first-child{animation:lp-arrival .45s ease-out both}
   .lp-preview[data-stage=sending] .lp-flow:after{content:"";position:absolute;inset:auto 0 0;height:3px;background:#87b83a;transform-origin:left;animation:lp-progress 1.6s ease-out both}
   .lp-preview[data-stage=done] .lp-event>span{animation:lp-checked .52s ease-out both}
