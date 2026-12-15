@@ -183,6 +183,8 @@ const files = {
   '/dm-sans.woff2':['dm-sans.woff2','font/woff2'],
   '/dm-sans-license.txt':['dm-sans-license.txt','text/plain'],
   '/futevolei.webp':['futevolei.webp','image/webp'],
+  '/turma-futevolei.webp':['turma-futevolei.webp','image/webp'],
+  '/jiu-jitsu.webp':['jiu-jitsu.webp','image/webp'],
   '/boxe.webp':['boxe.webp','image/webp'],
   '/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/whatsapp.js':['whatsapp.js','text/javascript'],'/forecast.js':['forecast.js','text/javascript'],'/closing.js':['closing.js','text/javascript'],'/invoices.js':['invoices.js','text/javascript'],'/style.css':['style.css','text/css']};
 async function handle(req,res) {
