@@ -96,6 +96,8 @@ a.student-contact:hover,a.student-contact:focus-visible{background:#e2f5e9}
 #billing-settings{max-width:42rem}
 #billing-settings form,#billing-settings label,.billing-order label{display:grid;gap:.5rem}
 #billing-settings form{gap:1rem;margin-top:1rem}
+#billing-settings label.check{display:flex;gap:10px}
+#billing-settings .check input{width:18px;padding:0;flex:none;accent-color:var(--ink)}
 #billing-settings input,#billing-settings select,.billing-order input{width:100%;padding:.7rem;border:1px solid var(--line);border-radius:8px;font:inherit}
 .billing-details{border-top:1px solid var(--line);padding-top:.6rem;overflow-wrap:anywhere}
 .billing-order{overflow-wrap:anywhere;padding:18px 24px}
@@ -150,6 +152,30 @@ a.student-contact:hover,a.student-contact:focus-visible{background:#e2f5e9}
   .billing-order{padding:16px}
 }
 [data-card][hidden]{display:none}
+.checkout-form,.checkout-form [data-card]{gap:13px;min-width:0}
+.checkout-form [data-card]{display:grid;padding:0;border:0;margin:0}
+.checkout-form input,.checkout-form label{min-width:0}
+.checkout-form .check{align-items:flex-start;font-size:.86rem;font-weight:500;line-height:1.45}
+.checkout-form .check input{flex:none;accent-color:var(--ink);margin:2px 0}
+.checkout-review{display:grid;gap:4px;background:var(--ink);padding:15px 17px;border-radius:13px;color:white}
+.checkout-review b{font-size:1.55rem;letter-spacing:-.04em;color:var(--lime)}
+.checkout-review small,.checkout-review span{font-size:.85rem;font-weight:500;letter-spacing:0}
+.billing-pair,.payment-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.payment-tabs{padding:4px;background:#f1f4ef;border-radius:12px;gap:4px}
+.payment-tabs label{display:flex;justify-content:center;align-items:center;padding:12px 2px;border-radius:9px;cursor:pointer;font-size:.88rem}
+.payment-tabs label:has(:checked){background:white;box-shadow:0 1px 5px #19271f20}
+.payment-tabs label:has(:disabled){opacity:.55;cursor:default}
+.payment-tabs label:focus-within{outline:2px solid #648524}
+.payment-tabs input{position:absolute;width:1px;height:1px;opacity:0}
+.renewal{display:grid;gap:6px;font-size:.95rem}
+.billing-order .renewal{margin-bottom:18px}
+.renewal p,.renewal small{color:var(--sub);line-height:1.45;font-size:.89rem}
+.renewal small{font-size:.8rem}
+label.pix-switch{display:flex;align-items:center;gap:10px;cursor:pointer;width:fit-content}
+.pix-switch input{appearance:none;display:flex;align-items:center;margin:0;width:42px;height:24px;border-radius:15px;padding:3px;background:#c4cec5;border:0;cursor:pointer}
+.pix-switch input:before{content:"";width:18px;height:18px;background:white;border-radius:50%;box-shadow:0 1px 3px #0002}
+.pix-switch input:checked{background:var(--ink)}
+.pix-switch input:checked:before{transform:translateX(18px);background:var(--lime)}
 .billing-card-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.6rem}
 .plan-catalog-foot{flex-wrap:wrap}
 .module-list{list-style:none;margin:0;padding:0}

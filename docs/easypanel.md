@@ -66,7 +66,7 @@ Se o frontend falhar, o backend também serve a interface. Como contingência, t
 
 ## 5. Limites e ensaio local
 
-Publique primeiro o backend e depois o frontend da mesma revisão. Confira se `/api/public/plans` responde com `onboarding` igual a `true`. Em janela anônima, clique em **Criar conta** e confirme a abertura de `/#cadastro`. O fluxo é habilitado por padrão. Em **Superadmin → Planos**, publique uma opção gratuita ou com dias de teste e inclua **Integrações** para exibir TotalPass e Wellhub. Sem ofertas, o cadastro aguarda na etapa Plano. A contratação pública não aceita pagamento de sandbox e as cobranças reais continuam desativadas.
+Publique primeiro o backend e depois o frontend da mesma revisão. Confira se `/api/public/plans` responde com `onboarding` igual a `true`. Em janela anônima, clique em **Criar conta** e confirme a abertura de `/#cadastro`. O fluxo é habilitado por padrão. Em **Superadmin → Planos**, publique uma opção gratuita ou com dias de teste e inclua **Integrações** para exibir TotalPass e Wellhub. Sem ofertas, o cadastro aguarda na etapa Plano. A contratação pública não aceita pagamentos de sandbox. As cobranças reais começam desativadas. Siga o [roteiro de homologação e ativação](memoria-pagamentos.md) para liberar cartão e Pix Automático.
 
 Com Docker disponível, rode `npm run test:docker` na raiz do projeto. O ensaio usa os arquivos de exemplo, uma rede Docker isolada e um banco descartável. Ele verifica o host, o redirecionamento, a sessão, a API e a recusa de webhook sem autenticação. O teste não valida o DNS público, o certificado do servidor nem a entrega por operadoras.
 

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
-import { migrateBilling, setupBilling } from '../billing.mjs';
+import { migrateBilling, migrateRecurring, setupBilling } from '../billing.mjs';
 import { migrateInvoiceIndex } from '../invoices.mjs';
 
 test('checkout sandbox, configuração protegida, repetição segura e conciliação do webhook',async t=>{
@@ -17,6 +17,7 @@ test('checkout sandbox, configuração protegida, repetição segura e concilia�
     CREATE TABLE platform_modules(key TEXT,name TEXT,enabled INTEGER);`);
   migrateBilling(db);
   migrateInvoiceIndex(db);
+  migrateRecurring(db);
   const one=(s,...a)=>db.prepare(s).get(...a),run=(s,...a)=>db.prepare(s).run(...a);
   const shared={one,run,query:(s,...a)=>db.prepare(s).all(...a),reject:(n,m)=>{throw Object.assign(new Error(m),{status:n});},
     transaction:fn=>{db.exec('BEGIN');try{const value=fn();db.exec('COMMIT');return value;}catch(e){db.exec('ROLLBACK');throw e;}}};

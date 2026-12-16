@@ -4,6 +4,8 @@ import { isIP } from 'node:net';
 
 const origins={sandbox:'https://api-sandbox.asaas.com/v3',production:'https://api.asaas.com/v3'};
 const events=['PAYMENT_CREATED','PAYMENT_CONFIRMED','PAYMENT_RECEIVED','PAYMENT_OVERDUE','PAYMENT_REFUNDED','PAYMENT_CREDIT_CARD_CAPTURE_REFUSED','PAYMENT_DELETED','PAYMENT_CHARGEBACK_REQUESTED','SUBSCRIPTION_DELETED','SUBSCRIPTION_INACTIVATED'];
+const pixEvent='PIX_AUTOMATIC_RECURRING_AUTHORIZATION_';
+events.push(...['CREATED','ACTIVATED','CANCELLED','EXPIRED','REFUSED'].map(type=>pixEvent+type));
 const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo'});
 const activeOrder="status NOT IN ('failed','cancelled')";
 const safeId=value=>typeof value==='string' && /^[a-zA-Z0-9_-]{1,120}$/.test(value);
@@ -30,7 +32,13 @@ export function migrateBillingMaster(db){
   db.exec(`CREATE TABLE IF NOT EXISTS billing_master(id INTEGER PRIMARY KEY CHECK(id=1), key TEXT NOT NULL, created_at INTEGER NOT NULL)`);
 }
 
-export function setupBilling({one,run,query,transaction,reject,onboarding},env=process.env,request=fetch){
+export function migrateRecurring(db){
+  db.exec(`ALTER TABLE billing_settings ADD COLUMN live INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE billing_orders ADD COLUMN pix_mode TEXT CHECK(pix_mode IN ('OPTIONAL','DISABLED'));
+    ALTER TABLE billing_orders ADD COLUMN pix_status TEXT;`);
+}
+
+export function setupBilling({one,run,query,transaction,reject,onboarding,localPilot=true},env=process.env,request=fetch){
   let master=Buffer.from(env.FITHOOK_BILLING_MASTER_KEY||'','base64');
   const envLocked=master.length===32;
   const configuredOrigin=env.PISTA_PUBLIC_ORIGIN || '';
@@ -44,7 +52,17 @@ export function setupBilling({one,run,query,transaction,reject,onboarding},env=p
   }
   const hookUrl=(e,requestOrigin)=>resolveOrigin(requestOrigin)+'/hooks/payments/'+e;
   const setting=e=>one('SELECT * FROM billing_settings WHERE env=?',e);
-  const order=owner=>one("SELECT * FROM billing_orders WHERE environment='sandbox' AND owner=? AND "+activeOrder,owner);
+  const order=owner=>one("SELECT * FROM billing_orders WHERE owner=? AND "+activeOrder,owner);
+  const secure=/^https:\/\/[^/?#]+$/.test(configuredOrigin)&&!localPilot;
+  function environment(owner){
+    const active=order(owner);
+    if(active)return setting(active.environment)?.ready&&(active.environment==='sandbox'||secure)?active.environment:null;
+    const test=setting('sandbox');
+    if(test?.ready&&test.pilot===owner)return 'sandbox';
+    const prod=setting('production');
+    if(secure&&prod?.ready&&prod.live)return 'production';
+    return null;
+  }
   function scheduledCharge(owner,environment='production'){
     const day=today.format(Date.now());
     const active=one(`SELECT o.id,o.cents,o.method,t.next_due,t.end_day FROM billing_orders o
@@ -90,7 +108,7 @@ export function setupBilling({one,run,query,transaction,reject,onboarding},env=p
   async function call(e,key,path,method='GET',data){
     let res;
     try{
-      res=await request(origins[e]+path,{method,redirect:'error',signal:AbortSignal.timeout(25000),
+      res=await request(origins[e]+path,{method,redirect:'error',signal:AbortSignal.timeout(data?.creditCard?65000:25000),
         headers:{access_token:key,'User-Agent':'fithook/1','Content-Type':'application/json'},body:data===undefined?undefined:JSON.stringify(data)});
     }catch{reject(503,'A comunicação foi interrompida. Consulte o estado antes de tentar novamente.');}
     if(!res.ok){
@@ -105,7 +123,7 @@ export function setupBilling({one,run,query,transaction,reject,onboarding},env=p
     const s=setting(e),base=resolveOrigin(requestOrigin);
     return {env:e,email:s?.email||'',configured:!!s?.credential,ready:!!s?.ready,lastEvent:s?.last_event??null,
       error:s?.error||'',pilot:s?.pilot??null,url:base?hookUrl(e,requestOrigin):null,
-      keyReady:master.length===32,keyManaged:envLocked};
+      live:!!s?.live,secure,keyReady:master.length===32,keyManaged:envLocked};
   }
   function rotateMaster(requestOrigin=''){
     if(envLocked)reject(409,'A chave está definida no ambiente do servidor e não pode ser regenerada pelo painel.');
@@ -113,7 +131,7 @@ export function setupBilling({one,run,query,transaction,reject,onboarding},env=p
     const key=randomBytes(32).toString('base64');
     transaction(()=>{
       run('INSERT INTO billing_master(id,key,created_at) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET key=excluded.key,created_at=excluded.created_at',key,Date.now());
-      run(`UPDATE billing_settings SET credential='',secret='',webhook_id=NULL,ready=0,error=?`,
+      run(`UPDATE billing_settings SET credential='',secret='',webhook_id=NULL,ready=0,live=0,error=?`,
         'Chave regenerada. Informe a chave de API novamente e salve para recriar o webhook.');
     });
     master=Buffer.from(key,'base64');
@@ -127,6 +145,8 @@ export function setupBilling({one,run,query,transaction,reject,onboarding},env=p
     const email=typeof body.email==='string'?body.email.trim():'';
     if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length>254)reject(400,'Confira o e-mail de alertas.');
     const pilot=e==='sandbox'?(body.pilot??null):null;
+    const live=e==='production'&&body.live===true;
+    if(live&&!secure)reject(409,'Configure a origem pública HTTPS antes de liberar o checkout.');
     if(pilot!==null && (!Number.isSafeInteger(pilot) || !one('SELECT 1 FROM customer_accounts WHERE owner=? AND internal=0',pilot)))reject(400,'Selecione uma conta piloto.');
     const old=setting(e),key=body.key || (old?.credential && crypt(old.credential,e+'/key',true));
     if(typeof key!=='string' || !key.trim() || key.length>2048 || /\s/.test(key))reject(400,'Informe a chave do ambiente.');
@@ -150,7 +170,7 @@ export function setupBilling({one,run,query,transaction,reject,onboarding},env=p
       const data={name,url:webhook,email,authToken:crypt(secret,e+'/hook',true),enabled:true,interrupted:false,apiVersion:3,sendType:'SEQUENTIALLY',events};
       const saved=await call(e,key,remote?'/webhooks/'+encodeURIComponent(remote.id):'/webhooks',remote?'PUT':'POST',data);
       if(!safeId(saved.id))reject(502,'A configuração do webhook aguarda conferência.');
-      run('UPDATE billing_settings SET webhook_id=?,ready=1,error=NULL WHERE env=?',saved.id,e);
+      run('UPDATE billing_settings SET webhook_id=?,ready=1,live=?,error=NULL WHERE env=?',saved.id,Number(live),e);
       return settings(e,requestOrigin);
     }catch(err){run('UPDATE billing_settings SET error=? WHERE env=?','Falha na última sincronização.',e);throw err;}
     finally{editing.delete(e);}
@@ -169,10 +189,10 @@ export function setupBilling({one,run,query,transaction,reject,onboarding},env=p
     let payload;
     try{payload=JSON.parse(raw);}catch{reject(400,'Notificação inválida.');}
     if(typeof payload?.id!=='string' || !/^[!-~]{1,256}$/.test(payload.id) || !safeId(payload.event))reject(400,'Notificação inválida.');
-    const resource=payload.payment?.id || payload.subscription?.id;
-    const sub=payload.payment?.subscription || payload.subscription?.id;
+    const resource=payload.payment?.id || payload.subscription?.id || payload.authorization?.id;
+    const sub=payload.payment?.subscription || payload.subscription?.id || payload.authorization?.subscriptionId;
     const reference=payload.payment?.externalReference || payload.subscription?.externalReference;
-    const linked=e==='sandbox' && one('SELECT id FROM billing_orders WHERE subscription=? OR id=?',safeId(sub)?sub:null,safeId(reference)?reference:null);
+    const linked=one('SELECT id FROM billing_orders WHERE environment=? AND (subscription=? OR id=?)',e,safeId(sub)?sub:null,safeId(reference)?reference:null);
     transaction(()=>{
       run('INSERT OR IGNORE INTO billing_events(env,id,event,resource,received,order_id) VALUES(?,?,?,?,?,?)',e,payload.id,payload.event,safeId(resource)?resource:null,Date.now(),linked?.id??null);
       run('UPDATE billing_settings SET last_event=? WHERE env=?',Date.now(),e);
@@ -191,39 +211,58 @@ export function setupBilling({one,run,query,transaction,reject,onboarding},env=p
       return true;
     });
   }
+  function gateway(e){
+    const s=setting(e);
+    if(!s?.ready||e==='production'&&!secure)reject(409,'A configuração de pagamentos precisa ser conferida.');
+    const key=crypt(s.credential,e+'/key',true);
+    return (path,method,data)=>call(e,key,path,method,data);
+  }
+  async function authorization(api,o){
+    const page=await api('/pix/automatic/authorizations?subscriptionId='+encodeURIComponent(o.subscription));
+    const auth=page.data?.find(a=>a.subscriptionId===o.subscription&&a.customerId===o.customer);
+    if(!auth?.status)return null;
+    run('UPDATE billing_orders SET pix_status=? WHERE id=?',auth.status,o.id);
+    return auth.status;
+  }
+  function closeOrder(o){
+    transaction(()=>{
+      run("UPDATE billing_orders SET status='cancelled' WHERE id=?",o.id);
+      run("UPDATE billing_invoices SET status='DELETED',checked_at=? WHERE order_id=? AND status IN ('PENDING','OVERDUE')",Date.now(),o.id);
+    });
+  }
   let processing=false;
   async function reconcile(){
     if(processing)return;
-    const s=setting('sandbox');
-    if(!s?.ready)return;
-    const batch=query("SELECT * FROM billing_events WHERE env='sandbox' AND order_id IS NOT NULL AND processed IS NULL AND retry_at<=? ORDER BY received LIMIT 20",Date.now());
     processing=true;
     try{
+      const batch=query(`SELECT * FROM billing_events WHERE order_id IS NOT NULL AND processed IS NULL
+        AND (env='sandbox' OR ?=1) AND retry_at<=? ORDER BY received LIMIT 20`,Number(secure),Date.now());
       for(const event of batch){
         try{
-          const o=one('SELECT * FROM billing_orders WHERE id=?',event.order_id);
-          if(!o?.subscription)throw new Error('Assinatura em conferência.');
-          const key=crypt(s.credential,'sandbox/key',true);
+          const o=one('SELECT * FROM billing_orders WHERE id=? AND environment=?',event.order_id,event.env);
+          if(!o?.subscription||working.has(o.owner))throw new Error('Assinatura em conferência.');
+          const api=gateway(event.env);
           if(event.event.startsWith('PAYMENT_')){
-            const p=await call('sandbox',key,'/payments/'+encodeURIComponent(event.resource));
-            if(!recordInvoice(o,p))throw new Error('Cobrança divergente.');
+            const p=await api('/payments/'+encodeURIComponent(event.resource));
+            if(p.id!==event.resource||!recordInvoice(o,p))throw new Error('Cobrança divergente.');
           }else if(event.event.startsWith('SUBSCRIPTION_')){
-            const sub=await call('sandbox',key,'/subscriptions/'+encodeURIComponent(o.subscription));
-            if(sub.customer===o.customer && (sub.deleted || sub.status==='INACTIVE'))run("UPDATE billing_orders SET status='cancelled' WHERE id=?",o.id);
+            const sub=await api('/subscriptions/'+encodeURIComponent(o.subscription));
+            if(sub.customer===o.customer&&sub.id===o.subscription&&(sub.deleted||sub.status==='INACTIVE'))closeOrder(o);
+          }else if(event.event.startsWith(pixEvent)&&o.method==='PIX'){
+            if(!await authorization(api,o))throw new Error('Autorização em conferência.');
           }
-          run("UPDATE billing_events SET processed=? WHERE env='sandbox' AND id=?",Date.now(),event.id);
-        }catch{run("UPDATE billing_events SET retry_at=? WHERE env='sandbox' AND id=?",Date.now()+60000,event.id);}
+          run("UPDATE billing_events SET processed=? WHERE env=? AND id=?",Date.now(),event.env,event.id);
+        }catch{run("UPDATE billing_events SET retry_at=? WHERE env=? AND id=?",Date.now()+60000,event.env,event.id);}
       }
     }finally{processing=false;}
   }
-  const enabled=owner=>!!one(`SELECT 1 FROM billing_settings WHERE env='sandbox' AND ready=1 AND
-    (pilot=? OR EXISTS(SELECT 1 FROM billing_orders WHERE owner=? AND environment='sandbox' AND ${activeOrder}))`,owner,owner);
+  const enabled=owner=>!!environment(owner);
   const revision=owner=>one(`SELECT MAX(e.rowid) AS id FROM billing_events e JOIN billing_orders o
-    ON o.id=e.order_id WHERE e.env='sandbox' AND o.owner=? AND e.processed IS NOT NULL`,owner)?.id??0;
-  function sandbox(owner){
-    if(!enabled(owner))reject(403,'Checkout de testes indisponível para esta conta.');
-    const s=setting('sandbox');
-    return (path,method,data)=>call('sandbox',crypt(s.credential,'sandbox/key',true),path,method,data);
+    ON o.id=e.order_id WHERE e.env=o.environment AND o.owner=? AND e.processed IS NOT NULL`,owner)?.id??0;
+  function checkoutEnvironment(owner){
+    const e=environment(owner);
+    if(!e)reject(403,'Checkout indisponível para esta conta.');
+    return e;
   }
   function quote(owner,plan,cycle,choice){
     const p=one('SELECT * FROM platform_plans WHERE id=?',plan);
@@ -234,19 +273,21 @@ export function setupBilling({one,run,query,transaction,reject,onboarding},env=p
     return {plan,name:p.name,cycle,cents,modules:items,due:today.format(Math.max(Date.now(),trial||0))};
   }
   function offers(owner){
-    sandbox(owner);
-    if(setting('sandbox').pilot!==owner)return [];
+    const e=checkoutEnvironment(owner);
+    if(order(owner)||e==='sandbox'&&setting(e).pilot!==owner)return [];
     const choice=onboarding?.checkoutChoice(owner);
+    if(e==='production'&&!choice)return [];
     const selected=choice&&onboarding.catalog().find(p=>p.id===choice.offer);
     if(choice&&(!selected||choice.revision&&choice.revision!==selected.revision))return [];
     return query('SELECT * FROM platform_plans ORDER BY name,id').flatMap(p=>
       ['monthly','annual'].filter(c=>(choice?.locked??p[c+'_cents'])>0&&(!choice||choice.offer===p.public_id&&choice.cycle===c))
-        .map(c=>({...quote(owner,p.id,c,choice),revision:selected?.revision})));
+        .map(c=>({...quote(owner,p.id,c,choice),revision:selected?.revision,environment:e})));
   }
   async function status(owner){
-    const api=sandbox(owner),o=order(owner);
+    const e=checkoutEnvironment(owner),o=order(owner);
     if(!o)return null;
-    const result={id:o.id,name:o.name,cycle:o.cycle,cents:o.cents,method:o.method,due:o.due,status:o.status};
+    const api=gateway(e);
+    const result={id:o.id,name:o.name,cycle:o.cycle,cents:o.cents,method:o.method,due:o.due,status:o.status,environment:e};
     if(working.has(owner))return result;
     let id=o.subscription;
     if(!id){
@@ -258,78 +299,170 @@ export function setupBilling({one,run,query,transaction,reject,onboarding},env=p
       run("UPDATE billing_orders SET subscription=?,status='pending' WHERE id=?",id,o.id);
     }
     const sub=await api('/subscriptions/'+encodeURIComponent(id));
-    if(sub.customer!==o.customer || sub.externalReference!==o.id)reject(409,'Assinatura em conferência.');
+    if(sub.id!==id||sub.customer!==o.customer || sub.externalReference!==o.id)reject(409,'Assinatura em conferência.');
+    if(working.has(owner)||order(owner)?.id!==o.id)reject(409,'A assinatura mudou. Atualize a situação.');
     if(sub.deleted || sub.status==='INACTIVE'){
-      run("UPDATE billing_orders SET status='cancelled' WHERE id=?",o.id);return {...result,status:'cancelled'};
+      closeOrder(o);return {...result,status:'cancelled'};
     }
     saveTermDates(run,o.id,sub);
     const page=await api('/subscriptions/'+encodeURIComponent(id)+'/payments?limit=100');
+    if(working.has(owner)||order(owner)?.id!==o.id)reject(409,'A assinatura mudou. Atualize a situação.');
     const payments=(page.data||[]).filter(p=>recordInvoice({...o,subscription:id},p))
       .sort((a,b)=>String(a.dueDate).localeCompare(String(b.dueDate)));
     const current=payments.filter(p=>p.dueDate<=today.format(Date.now())).at(-1) || payments[0];
-    result.charge=scheduledCharge(owner,'sandbox');
+    result.charge=scheduledCharge(owner,e);
+    if(o.method==='PIX'){
+      result.automatic=(sub.pixAutomaticAuthorizationMode??o.pix_mode)==='OPTIONAL';
+      if(result.automatic){
+        try{result.authorization=await authorization(api,{...o,subscription:id});}
+        catch{result.authorization=null;}
+        if(!result.authorization&&o.pix_status==='ACTIVE')result.authorization='VERIFYING';
+      }
+    }
     if(!current)return {...result,status:'pending',canCancel:true};
     result.status=current.status;result.due=current.dueDate;result.canCancel=true;
     const pending=payments.find(p=>!p.deleted&&['PENDING','OVERDUE'].includes(p.status)&&p.dueDate===result.charge?.due);
-    if(o.method==='PIX' && pending && result.charge.open){
+    if(o.method==='PIX' && pending && result.charge.open && !['ACTIVE','VERIFYING'].includes(result.authorization)){
+      result.canSwitch=canSwitch(o,pending)&&(!result.automatic||result.authorization==='CREATED')&&
+        (e==='sandbox'||secure&&!!setting(e).live);
       const qr=await api('/payments/'+encodeURIComponent(pending.id)+'/pixQrCode');
       result.qr={image:qr.encodedImage,code:qr.payload,expires:qr.expirationDate};
     }
+    if(working.has(owner)||order(owner)?.id!==o.id)reject(409,'A assinatura mudou. Atualize a situação.');
     return result;
   }
+  function payer(owner,b,e,ip){
+    const test=e==='sandbox';
+    const digits=v=>typeof v==='string'?v.replace(/[\s()./-]/g,''):'';
+    const text=v=>typeof v==='string'?v.trim():'';
+    const person=test?{name:'Titular de homologação',cpfCnpj:'12345678909',email:'teste@example.com',postalCode:'01310100',addressNumber:'100',phone:'11999990000'}:
+      {name:text(b.payer?.name),email:one('SELECT email FROM accounts WHERE id=?',owner)?.email,
+       cpfCnpj:digits(b.payer?.cpfCnpj),phone:digits(b.payer?.phone)};
+    if(!person.email||person.name.length<3||person.name.length>100||!/^(\d{11}|\d{14})$/.test(person.cpfCnpj)||!/^\d{10,11}$/.test(person.phone))
+      reject(400,'Confira o nome, CPF ou CNPJ e telefone do pagador.');
+    if(b.method!=='CREDIT_CARD')return {person};
+    if(!isIP(ip||''))reject(400,'Cartão indisponível. O suporte precisa conferir o IP do pagador no proxy.');
+    const number=digits(b.card?.number),month=text(b.card?.month),year=text(b.card?.year),ccv=text(b.card?.ccv);
+    const testNumber=['4444444444444444','5184019740373151','4916561358240741'].includes(number);
+    if(test&&(!testNumber||ccv!=='123'))reject(400,'Use somente os dados fictícios de teste.');
+    if(!test){
+      person.postalCode=digits(b.payer?.postalCode);
+      person.addressNumber=text(b.payer?.addressNumber);
+      if(!/^\d{8}$/.test(person.postalCode)||!person.addressNumber||person.addressNumber.length>20)
+        reject(400,'Confira o CEP e número do endereço de cobrança.');
+      if(testNumber)reject(400,'Cartão de teste inválido para esta assinatura.');
+    }
+    const expires=new Date(Date.UTC(Number(year),Number(month),1));
+    if(!/^\d{13,19}$/.test(number)||!/^(0[1-9]|1[0-2])$/.test(month)||!/^20\d{2}$/.test(year)||expires<=new Date()||!/^\d{3,4}$/.test(ccv))
+      reject(400,'Confira o número, validade e código de segurança do cartão.');
+    return {person,card:{holderName:person.name,number,expiryMonth:month,expiryYear:year,ccv}};
+  }
+  function reserve(owner,id,q,method,e,automatic,revision){
+    const mode=method==='PIX'?(automatic?'OPTIONAL':'DISABLED'):null;
+    run("INSERT INTO billing_orders(id,owner,plan,name,cycle,cents,method,modules,due,accepted_at,status,environment,terms,pix_mode) VALUES(?,?,?,?,?,?,?,?,?,?,'creating',?,?,?)",
+      id,owner,q.plan,q.name,q.cycle,q.cents,method,JSON.stringify(q.modules),q.due,Date.now(),e,e+'-v2',mode);
+    onboarding?.bindOrder(owner,id,q,revision);
+    return one('SELECT * FROM billing_orders WHERE id=?',id);
+  }
+  async function createSubscription(api,o,{person,card,ip,customerId}){
+    let sent=false;
+    try{
+      if(!customerId){
+        const ref='fithook-'+setting(o.environment).instance+'-'+o.owner;
+        const existing=await api('/customers?externalReference='+encodeURIComponent(ref));
+        const customer=existing.data?.find(c=>c.externalReference===ref&&!c.deleted&&
+          (o.environment==='sandbox'||c.cpfCnpj?.replace(/\D/g,'')===person.cpfCnpj)) ||
+          await api('/customers','POST',{...person,externalReference:ref,notificationDisabled:true});
+        customerId=customer.id;
+      }
+      if(!safeId(customerId))reject(502,'Não foi possível confirmar o cadastro do pagador.');
+      run('UPDATE billing_orders SET customer=? WHERE id=?',customerId,o.id);
+      const data={customer:customerId,billingType:o.method,cycle:o.cycle==='annual'?'YEARLY':'MONTHLY',
+        nextDueDate:o.due,value:o.cents/100,externalReference:o.id,description:'fithook · '+o.name};
+      if(card)Object.assign(data,{remoteIp:ip,creditCardHolderInfo:person,creditCard:card});
+      else data.pixAutomaticAuthorizationMode=o.pix_mode;
+      sent=true;
+      const sub=await api('/subscriptions','POST',data);
+      if(!safeId(sub.id))reject(502,'Assinatura em conferência.');
+      run("UPDATE billing_orders SET subscription=?,status='pending' WHERE id=?",sub.id,o.id);
+    }catch(err){
+      run('UPDATE billing_orders SET status=? WHERE id=?',!sent || err.remoteStatus===400?'failed':'review',o.id);
+      if(sent&&err.remoteStatus===400&&o.pix_mode==='OPTIONAL')reject(422,'Pix Automático indisponível. Escolha Pix comum ou cartão.');
+      throw err;
+    }
+  }
   async function checkout(owner,b,ip){
-    const api=sandbox(owner);
+    const e=checkoutEnvironment(owner),api=gateway(e);
     const id=b.attempt;
     if(typeof id!=='string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id))reject(400,'Reabra o checkout.');
     const prior=one('SELECT owner,status FROM billing_orders WHERE id=?',id);
     if(prior && (prior.owner!==owner || ['cancelled','failed'].includes(prior.status)))reject(409,'Esta tentativa foi encerrada. Abra o checkout novamente.');
     if(order(owner))return status(owner);
-    if(setting('sandbox').pilot!==owner)reject(403,'A contratação exige uma conta piloto.');
-    const q=quote(owner,b.plan,b.cycle,onboarding?.checkoutChoice(owner));
+    if(working.has(owner))reject(409,'Aguarde a operação em andamento.');
+    const choice=onboarding?.checkoutChoice(owner);
+    if(e==='production'&&(!choice?.offer||b.environment!==e||!secure||!setting(e).live))
+      reject(409,'Confira o plano e o ambiente da assinatura.');
+    if(e==='sandbox'&&(!localPilot&&choice||b.environment==='production'))reject(403,'O cadastro público não aceita pagamentos de teste.');
+    const q=quote(owner,b.plan,b.cycle,choice);
     if(q.cents!==b.cents || q.due!==b.due || b.accepted!==true)reject(409,'Confira novamente o preço e o vencimento.');
-    if(!['PIX','CREDIT_CARD'].includes(b.method))reject(400,'Selecione o meio de pagamento.');
-    // Sandbox uses fictitious data exclusively. Never capture a real card during the pilot.
-    let card;
-    if(b.method==='CREDIT_CARD'){
-      const number=typeof b.card?.number==='string'?b.card.number.replace(/\s/g,''):'';
-      if(!['4444444444444444','5184019740373151','4916561358240741'].includes(number))reject(400,'Use um dos números de cartão fictícios indicados.');
-      const month=b.card.month,year=b.card.year;
-      const expires=new Date(Date.UTC(Number(year),Number(month),1));
-      if(!/^(0[1-9]|1[0-2])$/.test(month) || !/^\d{4}$/.test(year) || expires<=new Date() || b.card.ccv!=='123')
-        reject(400,'Informe uma validade futura e o código de teste 123.');
-      if(!isIP(ip||''))reject(409,'O IP do pagador ainda precisa ser configurado no proxy do piloto.');
-      card={holderName:'Titular de homologação',number,expiryMonth:month,expiryYear:year,ccv:'123'};
-    }
-    transaction(()=>{
-      run(`INSERT INTO billing_orders(id,owner,plan,name,cycle,cents,method,modules,due,accepted_at,status)
-          VALUES(?,?,?,?,?,?,?,?,?,?,'creating')`,id,owner,q.plan,q.name,q.cycle,q.cents,b.method,JSON.stringify(q.modules),q.due,Date.now());
-      onboarding?.bindOrder(owner,id,q,b.revision);
-    });
+    if(!['PIX','CREDIT_CARD'].includes(b.method)||b.automatic!==undefined&&typeof b.automatic!=='boolean'||b.automatic&&b.method!=='PIX')
+      reject(400,'Selecione o meio de pagamento.');
+    const fields=payer(owner,b,e,ip);
+    const o=transaction(()=>reserve(owner,id,q,b.method,e,b.automatic,b.revision));
     working.add(owner);
-    let sent=false;
+    try{await createSubscription(api,o,{...fields,ip});}
+    finally{working.delete(owner);}
+    return status(owner);
+  }
+  function canSwitch(o,p){
+    return o.method==='PIX'&&p?.dueDate===o.due&&!p.deleted&&p.status==='PENDING'&&o.due>=today.format(Date.now())&&
+      !one("SELECT 1 FROM billing_invoices WHERE order_id=? AND (payment<>? OR status<>'PENDING')",o.id,p.id);
+  }
+  async function removeSubscription(api,o){
+    const removed=await api('/subscriptions/'+encodeURIComponent(o.subscription),'DELETE');
+    if(removed.id!==o.subscription||removed.deleted!==true)reject(409,'Não foi possível confirmar o cancelamento. Atualize a situação.');
+  }
+  async function switchPix(owner,{id,automatic}){
+    const o=order(owner);
+    if(!o||o.id!==id||!o.subscription||o.method!=='PIX'||typeof automatic!=='boolean'||working.has(owner))
+      reject(409,'A cobrança mudou. Atualize a situação.');
+    const e=o.environment,api=gateway(e);
+    if(e==='production'&&(!secure||!setting(e).live))reject(409,'Novas assinaturas estão pausadas.');
+    if((o.pix_mode==='OPTIONAL')===automatic&&o.pix_mode)return status(owner);
+    const choice=onboarding?.checkoutChoice(owner),q=quote(owner,o.plan,o.cycle,choice);
+    const revision=onboarding&&one('SELECT revision FROM signup_orders WHERE order_id=?',id)?.revision;
+    if(q.cents!==o.cents||q.due!==o.due||(choice&&(!choice.offer||onboarding.catalog().find(p=>p.id===choice.offer)?.revision!==revision)))
+      reject(409,'A oferta mudou. Confira sua assinatura.');
+    working.add(owner);
     try{
-      const ref='fithook-'+setting('sandbox').instance+'-'+owner;
-      const existing=await api('/customers?externalReference='+encodeURIComponent(ref));
-      const person={name:'Titular de homologação',cpfCnpj:'12345678909',email:'teste@example.com',postalCode:'01310100',addressNumber:'100',phone:'11999990000'};
-      const customer=existing.data?.find(c=>c.externalReference===ref) || await api('/customers','POST',{...person,externalReference:ref,notificationDisabled:true});
-      if(!safeId(customer.id))reject(502,'Cadastro de teste indisponível.');
-      run('UPDATE billing_orders SET customer=? WHERE id=?',customer.id,id);
-      const data={customer:customer.id,billingType:b.method,cycle:q.cycle==='annual'?'YEARLY':'MONTHLY',nextDueDate:q.due,value:q.cents/100,externalReference:id,description:'fithook · '+q.name};
-      if(card)Object.assign(data,{remoteIp:ip,creditCardHolderInfo:person,creditCard:card});
-      sent=true;
-      const sub=await api('/subscriptions','POST',data);
-      if(!safeId(sub.id))reject(502,'Assinatura em conferência.');
-      run("UPDATE billing_orders SET subscription=?,status='pending' WHERE id=?",sub.id,id);
-    }catch(err){
-      run('UPDATE billing_orders SET status=? WHERE id=?',!sent || err.remoteStatus===400?'failed':'review',id);throw err;
+      const path='/subscriptions/'+encodeURIComponent(o.subscription);
+      const sub=await api(path);
+      if(sub.id!==o.subscription||sub.customer!==o.customer||sub.externalReference!==id||sub.deleted||sub.status!=='ACTIVE'||sub.billingType!=='PIX')
+        reject(409,'Assinatura em conferência.');
+      if((sub.pixAutomaticAuthorizationMode??o.pix_mode)==='OPTIONAL'&&await authorization(api,o)!=='CREATED')
+        reject(409,'A autorização já mudou. Confira no aplicativo do banco.');
+      const page=await api(path+'/payments?limit=100'),p=page.data?.[0];
+      if(page.hasMore||page.data?.length!==1||!recordInvoice(o,p)||!canSwitch(o,p))
+        reject(409,'Só é possível trocar o Pix antes do primeiro pagamento.');
+      // The provider ignores mode changes on PUT. Retire the old QR before issuing another.
+      await removeSubscription(api,o);
+      const after=await api('/payments/'+encodeURIComponent(p.id));
+      if(after.id!==p.id||!recordInvoice(o,after)||!after.deleted||['CONFIRMED','RECEIVED','RECEIVED_IN_CASH'].includes(after.status))
+        reject(409,'A cobrança anterior está em conferência. Atualize a situação antes de continuar.');
+      closeOrder(o);
+      const next=transaction(()=>reserve(owner,randomUUID(),q,'PIX',e,automatic,revision));
+      await createSubscription(api,next,{customerId:o.customer});
     }finally{working.delete(owner);}
     return status(owner);
   }
   async function cancel(owner,id){
-    const api=sandbox(owner),o=order(owner);
-    if(!o || o.id!==id || !o.subscription)reject(409,'Atualize a situação da assinatura.');
-    await api('/subscriptions/'+encodeURIComponent(o.subscription),'DELETE');
-    run("UPDATE billing_orders SET status='cancelled' WHERE id=?",id);
+    const o=order(owner);
+    if(!o || o.id!==id || !o.subscription||working.has(owner))reject(409,'Atualize a situação da assinatura.');
+    working.add(owner);
+    try{
+      await removeSubscription(gateway(o.environment),o);
+      closeOrder(o);
+    }finally{working.delete(owner);}
   }
-  return {settings,sync,rotateMaster,receive,reconcile,enabled,revision,offers,status,scheduledCharge,checkout,cancel,statementPage,hasOrder:owner=>!!order(owner)};
+  return {settings,sync,rotateMaster,receive,reconcile,enabled,environment,revision,offers,status,scheduledCharge,checkout,switchPix,cancel,statementPage,hasOrder:owner=>!!order(owner)};
 }

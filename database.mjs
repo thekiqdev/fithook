@@ -9,7 +9,7 @@ import { createBookingTables, createBookingLinks } from './bookings.mjs';
 import { createIntegrationSettings } from './integration-settings.mjs';
 import { createPlatformPlanTables, migratePlanCatalog } from './platform-plans.mjs';
 import { migrateModules } from './platform-modules.mjs';
-import { migrateBilling, migrateBillingMaster } from './billing.mjs';
+import { migrateBilling, migrateBillingMaster, migrateRecurring } from './billing.mjs';
 import { migrateForecast } from './forecast.mjs';
 import { migrateLedger } from './ledger.mjs';
 import { migrateInvoiceIndex } from './invoices.mjs';
@@ -126,7 +126,7 @@ export function migrateDatabase(store, {demo=!process.env.PISTA_PUBLIC_ORIGIN &&
   db.exec('BEGIN IMMEDIATE');
   try {
     const version = store.one('PRAGMA user_version').user_version;
-    if (version > 22) throw new Error('O banco exige uma versão mais recente do fithook.');
+    if (version > 23) throw new Error('O banco exige uma versão mais recente do fithook.');
     if (version === 0) {
       baseline(store, demo);
       db.exec('PRAGMA user_version=1');
@@ -235,6 +235,15 @@ export function migrateDatabase(store, {demo=!process.env.PISTA_PUBLIC_ORIGIN &&
         ALTER TABLE signup_terms ADD COLUMN activation TEXT CHECK(activation IN ('free','trial','sandbox'));
         UPDATE signup_terms SET activation='trial' WHERE trial_days>0;
         PRAGMA user_version=22;`);
+    }
+    if(version<23){
+      migrateRecurring(db);
+      db.exec(`ALTER TABLE signup_preferences ADD COLUMN from_account INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE signup_terms RENAME COLUMN activation TO previous_activation;
+        ALTER TABLE signup_terms ADD COLUMN activation TEXT CHECK(activation IN ('free','trial','sandbox','paid'));
+        UPDATE signup_terms SET activation=previous_activation;
+        ALTER TABLE signup_terms DROP COLUMN previous_activation;
+        PRAGMA user_version=23;`);
     }
     migrateLedger(db);
     migrateForecast(db);

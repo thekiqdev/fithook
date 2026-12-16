@@ -77,7 +77,7 @@ export function signupScreens({app,brand,esc,icon,money,submit,api,refresh,creat
       const days=price?p.trial_days:0;
       const summary=price===0?'Acesso gratuito para todas as unidades desta conta.':
         days?`Sem cartão e sem cobrança automática. O teste começa ao confirmar e dura ${days} ${days===1?'dia':'dias'}. Depois, o acesso aos módulos requer pagamento.`:
-        checkout?'Sem teste grátis. Escolha Pix ou cartão no checkout de teste. Os módulos só serão liberados após a confirmação.':
+        checkout?'Escolha Pix, Pix Automático ou cartão de crédito. Os módulos só serão liberados após a confirmação.':
         'O pagamento online ainda não está disponível. Escolha uma opção gratuita ou com período de teste, ou fale com o suporte do fithook.';
       review.innerHTML=`<strong>${esc(p.name)} · ${cycles[cycle]} · ${money(price)} / ${period(cycle)}</strong><p>${summary}</p>`;
       next.textContent=price===0?'Ativar plano gratuito →':days?`Iniciar ${days} ${days===1?'dia grátis':'dias grátis'} →`:checkout?'Continuar para pagamento →':'Pagamento indisponível';

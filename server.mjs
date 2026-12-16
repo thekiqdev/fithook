@@ -4,6 +4,7 @@ import { setupPlans } from './plans.mjs';
 import { setupPlatformPlans } from './platform-plans.mjs';
 import { setupModules } from './platform-modules.mjs';
 import { setupBilling } from './billing.mjs';
+import { isIP } from 'node:net';
 import { forecast } from './forecast.mjs';
 import { setupLedger } from './ledger.mjs';
 import { setupHistory, exportHistory, visitStatus } from './history.mjs';
@@ -34,6 +35,11 @@ const publicOrigin=process.env.PISTA_PUBLIC_ORIGIN;
 const pauseSignups=process.env.FITHOOK_PAUSE_SIGNUPS==='1';
 const pausedMessage='Novas contratações estão pausadas. Quem já tem conta pode entrar normalmente.';
 const proxyMode = process.env.FITHOOK_HTTPS_PROXY === '1';
+function payerIp(req){
+  const peer=req.socket.remoteAddress?.replace(/^::ffff:/,'');
+  const ip=proxyMode?(peer&&peer===process.env.FITHOOK_BILLING_PROXY_IP?req.headers['x-real-ip']:null):peer;
+  return typeof ip==='string'&&isIP(ip)?ip:null;
+}
 let tls;
 if (proxyMode || publicOrigin || process.env.PISTA_TLS_CERT_FILE || process.env.PISTA_TLS_KEY_FILE) {
   if (!publicOrigin || !publicOrigin.startsWith('https://') || new URL(publicOrigin).origin !== publicOrigin)
@@ -64,11 +70,11 @@ const platformPlans=setupPlatformPlans(shared);
 const modules=setupModules(shared,customer=>onboarding.access(customer)?.blocked);
 const localPilot=!publicOrigin&&process.env.NODE_ENV!=='production';
 const onboarding=setupOnboarding(shared,platformPlans,modules,localPilot);
-const billing=setupBilling({...shared,onboarding});
+const billing=setupBilling({...shared,onboarding,localPilot});
 const ledger=setupLedger(shared,billing.statementPage);
 const history=setupHistory(shared);
 const payouts=setupPayouts(shared);
-setInterval(()=>billing.reconcile().catch(()=>console.error('Falha na conciliação de pagamentos de teste.')),15000).unref();
+setInterval(()=>billing.reconcile().catch(()=>console.error('Falha na conciliação de pagamentos.')),15000).unref();
 const accounts = setupAccounts(shared,Boolean(publicOrigin),onboarding.start);
 const operators = setupIntegrations({...shared,requireModule:modules.requireModule});
 const bookings = setupBookings({...shared,requireModule:modules.requireModule});
@@ -179,7 +185,8 @@ function state(unit, units, account, role) {
     modules:catalog.filter(m=>has(m.key) && (m.key!=='repasses'||role==='admin')).map(({key,name,icon})=>({key,name,icon})),
     subscription:canManage?{assignment:platformPlans.assigned(customer),onboarding:progress,
       charge:billing.scheduledCharge(customer),
-      checkout:billing.enabled(customer)&&(localPilot||(!progress&&!entitlement)||billing.hasOrder(customer)),billingRevision:billing.revision(customer),
+      checkout:billing.enabled(customer)&&(billing.environment(customer)==='production'||localPilot||(!progress&&!entitlement)||billing.hasOrder(customer)),
+      billingEnvironment:billing.environment(customer),billingRevision:billing.revision(customer),
       setup:has('link')?onboarding.connections(customer,unit.id):null,
       homeGuide:entitlement&&!entitlement.blocked?onboarding.homeGuide(customer,unit.id):null,
       firstHomePending:entitlement&&!entitlement.blocked&&onboarding.needsFirstHome(customer)||undefined,
@@ -301,7 +308,8 @@ async function handle(req,res) {
     if(billingSettings){
       accounts.requirePlatform(account);
       const env=billingSettings[1];
-      return json(200,post?await billing.sync(env,body,account.id,url.origin):billing.settings(env,url.origin));
+      const settings=post?await billing.sync(env,body,account.id,url.origin):billing.settings(env,url.origin);
+      return json(200,{...settings,cardReady:!!payerIp(req)});
     }
     if (!post && url.pathname==='/api/admin/units') return json(200,{units:accounts.directory(account)});
     const planRoute=url.pathname.match(/^\/api\/admin\/plans(?:\/([1-9]\d*)(\/delete)?)?$/);
@@ -392,7 +400,7 @@ async function handle(req,res) {
       if(url.pathname!=='/api/signup-preference'){
         if(pauseSignups)reject(409,pausedMessage);
         const fromAccount=url.pathname==='/api/account-plan';
-        return json(200,onboarding.confirm(account.id,body,!fromAccount&&billing.enabled(account.id),fromAccount));
+        return json(200,onboarding.confirm(account.id,body,billing.environment(account.id),fromAccount));
       }
       return json(200,onboarding.save(account.id,body));
     }
@@ -400,13 +408,14 @@ async function handle(req,res) {
       if(!account?.customer || account.id!==modules.owner(unit.id))reject(403,'Somente o titular pode acessar pagamentos.');
       const customer=account.id;
       if(!post && url.pathname==='/api/billing/invoices')return json(200,listInvoices(shared,customer,url.searchParams));
-      if(!post && url.pathname==='/api/billing/plans')return json(200,{offers:billing.offers(customer)});
+      if(!post && url.pathname==='/api/billing/plans')return json(200,{offers:billing.offers(customer).map(q=>({...q,cardReady:!!payerIp(req)}))});
       if(!post && url.pathname==='/api/billing/status')return json(200,{order:await billing.status(customer)});
       if(post && url.pathname==='/api/billing/checkout'){
         if(pauseSignups&&!platformPlans.assigned(customer)&&!billing.hasOrder(customer))reject(409,pausedMessage);
-        const peer=req.socket.remoteAddress?.replace(/^::ffff:/,'');
-        const ip=proxyMode?(peer===process.env.FITHOOK_BILLING_PROXY_IP?req.headers['x-real-ip']:null):peer;
-        return json(200,{order:await billing.checkout(customer,body,ip)});
+        return json(200,{order:await billing.checkout(customer,body,payerIp(req))});
+      }
+      if(post && url.pathname==='/api/billing/pix-mode'){
+        return json(200,{order:await billing.switchPix(customer,body)});
       }
       if(post && url.pathname==='/api/billing/cancel'){
         await billing.cancel(customer,body.id);

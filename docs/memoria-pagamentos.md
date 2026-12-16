@@ -1,6 +1,18 @@
 # Pagamentos dos planos fithook
 
-Memória de implantação · 9 de dezembro de 2026 · Etapa atual: piloto de checkout em sandbox.
+## Assinaturas e Pix Automático · v23
+
+O checkout real começa desligado. A migração preserva pedidos e acessos existentes e não inicia cobranças. O titular usa **Minha conta → Resumo** ou o fluxo de cadastro. O teste grátis continua sem exigir cartão. Quando o período termina, o titular escolhe como pagar.
+
+- [x] [Assinatura no cartão](https://docs.asaas.com/docs/criando-assinatura-com-cartao-de-credito) via `POST /v3/subscriptions` com ciclo mensal ou anual. O servidor envia o IP do pagador e os dados do titular. O fithook não grava número do cartão nem CVV no banco. Quando o IP está indisponível, o cartão fica desabilitado.
+- [x] [Pix comum e Pix Automático opcional](https://docs.asaas.com/docs/oferta-autom%C3%A1tica-de-pix-autom%C3%A1tico-em-assinaturas-via-api) usam `DISABLED` e `OPTIONAL`, respectivamente. O cliente autoriza os débitos futuros no banco. O pagamento inicial vale mesmo se o cliente recusar a autorização.
+- [x] A API ignora a mudança de modalidade após criar a assinatura. A troca fica disponível apenas na primeira fatura pendente, dentro do prazo e sem autorização ativa. O servidor confere a fatura, [remove a assinatura anterior](https://docs.asaas.com/reference/remover-assinatura), confirma a exclusão da cobrança e só então solicita outra assinatura e outro QR. Em caso de dúvida, use **Atualizar situação**. Se houver recusa definitiva, faça nova escolha. Nunca reutilize o código anterior.
+- [x] A liberação depende de uma fatura verificada no ambiente correspondente. Os [eventos de autorização](https://docs.asaas.com/docs/eventos-para-pix-autom%C3%A1tico) acompanham o consentimento em separado. Cancelar a renovação encerra a assinatura e as cobranças abertas. Acesso já pago continua até o fim do ciclo.
+- [x] Ensaios locais com HTTP simulado para troca nos dois sentidos, recusa, pagamento durante a troca, duas abas, webhook duplicado, autorização revogada e cartão anual. Migração v22 → v23 e restauração verificadas em cópia local.
+- [ ] Salvar e sincronizar novamente o webhook no sandbox. Validar com o provedor o QR composto, a permissão de leitura das autorizações, o cartão, a confirmação do banco e uma renovação. Conferir a [elegibilidade da conta](https://docs.asaas.com/docs/faq-2) e o escopo PCI DSS da captura no próprio site. Impedir registros de corpos de requisição em proxies e ferramentas de monitoramento.
+- [ ] Após homologação, revisar HTTPS, o encaminhamento de IP e a chave de produção. No superadmin, abrir **Configurações → Integrações → Pagamentos → Asaas → Produção**, conferir o indicador de IP do cartão, marcar **Liberar novas assinaturas com cobranças reais** e salvar para sincronizar o webhook. Desmarcar e salvar pausa novas adesões e trocas de QR. As renovações existentes permanecem no provedor.
+
+## Histórico do piloto
 
 **Atualização local v19.** A [etapa 2 da contratação](plano-contratacao.md) aplica o prazo cadastrado no catálogo aos novos cadastros do piloto. O teste inicia no aceite e expira após o número configurado de dias completos. A ativação paga por Pix e cartão foi ensaiada com respostas simuladas, inclusive após o fim do teste. A validação externa e a liberação comercial permanecem pendentes.
 
@@ -81,7 +93,7 @@ O titular escolhe um plano da plataforma, confere o total e paga no site do fith
 - [x] Ensaio em navegador com HTTPS local, banco temporário e API simulada. O superadmin percorreu o menu e configurou o piloto. No layout de celular, o titular visualizou o QR, cancelou a recorrência de teste e concluiu o checkout de cartão.
 - [x] Ensaio local da v22 com respostas simuladas. Duas abas preservaram um único pedido Pix. Sair e entrar recuperou o código do pedido. A recusa definitiva permitiu nova tentativa com o cartão fictício. O código vencido com data, hora e fuso explícito ficou indisponível na interface. Sem fuso explícito, a interface exibe a validade recebida e não deduz o instante exato.
 - [ ] Validar a primeira configuração, o pagamento e uma notificação efetivamente entregue pelo sandbox externo. Conferir o IP do pagador encaminhado pelo proxy antes de testar cartão.
-- [ ] Homologar dados reais do pagador, cartão de produção, adicionais, trocas de plano, carência e regras de acesso. Hoje as operações do checkout são exclusivamente de sandbox, com acesso operacional da conta preservado. A configuração de produção somente provisiona o webhook e registra o recebimento de eventos.
+- [ ] Homologar dados reais do pagador, cartão de produção, adicionais, trocas de plano, carência e regras de acesso. A v23 cobra somente o preço do plano.
 
 ### Ativar o piloto no Easypanel
 

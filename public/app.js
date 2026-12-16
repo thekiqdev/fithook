@@ -97,13 +97,14 @@ function accessMessage(){
   if(!a)return '';
   const when=a.end?new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'medium',timeZone:'America/Sao_Paulo'}).format(a.end):'';
   const plan=page==='home'&&state.subscription?.assignment?.name;
+  if(a.status==='paid')return '';
   if(a.status==='free')return plan?`<section class="access-message">${icon('plans')}<div>Plano ${esc(plan)} · Gratuito</div><a href="#minha-conta/planos">Ver plano</a></section>`:'';
   const trial=a.status==='trial';
   const title=trial?'Teste grátis · '+(a.remaining===1?'último dia':a.remaining+' dias restantes'):
     a.status==='expired'?'Teste grátis encerrado':a.status==='sandbox'?'Pagamento de teste confirmado':'Pagamento necessário';
   const text=trial?'Até '+when+' (Brasília). Sem cobrança automática.':
     a.blocked?(a.end?'O teste terminou em '+when+' (Brasília). ':'')+(state.subscription?
-      state.subscription.checkout?'Conclua o pagamento de teste para reativar os módulos.':'Entre em contato com o suporte do fithook para regularizar o plano.':
+      state.subscription.checkout?'Conclua o pagamento para reativar os módulos.':'Entre em contato com o suporte do fithook para regularizar o plano.':
       'Procure o titular da conta para regularizar o acesso.'):'Acesso de homologação. Nenhuma cobrança real.';
   return `<section class="access-message${a.blocked?' expired':''}">${icon('clock')}<div><strong>${plan?'Plano '+esc(plan)+' · ':''}${title}</strong><p>${text}</p></div>
     ${page==='home'&&state.subscription?'<a href="#minha-conta/planos">Ver plano</a>':''}</section>`;
@@ -711,8 +712,10 @@ async function loadBillingSettings(target,env){
     target.innerHTML=`<label>Ambiente<select id="billing-env"><option value="sandbox">Sandbox</option><option value="production">Produção</option></select></label>
       <form><label>Chave de API<input type="password" name="key" autocomplete="new-password" maxlength="2048" ${s.configured?'':'required'} placeholder="${s.configured?'•••••••• · Preencha para substituir':'Cole a chave deste ambiente'}"></label>
       <label>E-mail de alertas<input type="email" required name="email" value="${esc(s.email)}"></label>
-      ${env==='sandbox'?`<label>Conta piloto<select name="pilot"><option value="">Checkout desativado</option>${customers.map(c=>`<option value="${c.id}" ${s.pilot===c.id?'selected':''}>${esc(c.name)} · ${esc(c.email)}</option>`).join('')}</select></label>`:'<p class="sub">Nesta etapa, produção permite configurar a conexão e receber eventos. O checkout está disponível em sandbox.</p>'}
+      ${env==='sandbox'?`<label>Conta piloto<select name="pilot"><option value="">Checkout desativado</option>${customers.map(c=>`<option value="${c.id}" ${s.pilot===c.id?'selected':''}>${esc(c.name)} · ${esc(c.email)}</option>`).join('')}</select></label>`:`<label class="check"><input type="checkbox" name="live" ${s.live?'checked':''} ${s.secure?'':'disabled'}>Liberar novas assinaturas com cobranças reais</label>
+      <p class="sub">${s.secure?'Confira o IP do proxy para cartão e a elegibilidade ao Pix Automático antes de liberar. Desmarcar preserva as assinaturas existentes.':'Configure a origem pública HTTPS para liberar pagamentos reais.'}</p>`}
       <div class="billing-details"><p>Credencial · ${s.configured?'Validada':'Pendente'}</p><p>Webhook · ${s.ready?'Configurado':'Pendente'}</p>
+      <p>IP para cartão · ${s.cardReady?'Recebido':'Indisponível. Confira FITHOOK_BILLING_PROXY_IP e X-Real-IP.'}</p>
       <p>Último evento · ${s.lastEvent?esc(new Date(s.lastEvent).toLocaleString('pt-BR')):'Aguardando'}</p>
       ${s.url?`<small>Webhook · ${esc(s.url)}</small>`:'<p>O webhook usará o endereço atual do servidor ao salvar. Em produção, configure PISTA_PUBLIC_ORIGIN.</p>'}
       <p>Chave de cifragem · ${s.keyReady?(s.keyManaged?'Definida no ambiente':'Gerada automaticamente'):'Pendente'}</p>
@@ -734,7 +737,7 @@ async function loadBillingSettings(target,env){
     target.querySelector('form').onsubmit=submit(async data=>{
       picker.disabled=true;
       try{
-        await api('admin/payments/'+env,{key:data.key.trim(),email:data.email,pilot:data.pilot?Number(data.pilot):null});
+        await api('admin/payments/'+env,{key:data.key.trim(),email:data.email,live:data.live==='on',pilot:data.pilot?Number(data.pilot):null});
         if(target.isConnected){await loadBillingSettings(target,env);notice('Conexão e webhook configurados.');}
       }finally{picker.disabled=false;}
     });
@@ -758,7 +761,7 @@ function showPix(target,qr){
       pixTimer=setTimeout(check,Math.min(86400000,Math.max(1,deadline-Date.now())));
     }
   }
-  area.innerHTML=`${qr.image?`<img width="180" height="180" alt="QR Code Pix de teste" src="data:image/png;base64,${esc(qr.image)}">`:''}
+  area.innerHTML=`${qr.image?`<img width="180" height="180" alt="QR Code Pix" src="data:image/png;base64,${esc(qr.image)}">`:''}
     <div><h3>Pagamento via Pix</h3>
     ${validity?`<small>Válido até ${esc(validity)}</small>`:''}
     ${qr.code?`<label>Pix copia e cola<input readonly value="${esc(qr.code)}"></label><button class="btn primary" data-copy-pix>Copiar código Pix</button>`:''}</div>`;
@@ -771,56 +774,89 @@ function showPix(target,qr){
   check();
 }
 function cancelDialog(order){
-  modal('Cancelar renovação de teste?',form(`<p>${esc(order.name)} · ${money(order.cents)} por ${order.cycle==='monthly'?'mês':'ano'}.</p>`,'Confirmar cancelamento'));
+  modal('Cancelar renovação?',form(`<p>${esc(order.name)} · ${money(order.cents)} por ${order.cycle==='monthly'?'mês':'ano'}.</p><p>As cobranças em aberto serão canceladas. O período já pago permanece disponível até o fim.</p>`,'Confirmar cancelamento'));
   dialog.querySelector('form').onsubmit=submit(async()=>{await api('billing/cancel',{id:order.id});dialog.close();render();});
 }
 function activateDialog(q){
   const days=q.cents?q.trial_days:0;
-  const terms=days?`O teste de ${days} ${days===1?'dia':'dias'} começa ao confirmar. Ao final, o acesso depende de pagamento. Não há cobrança automática.`:'Este plano é gratuito.';
+  const requiresPayment=q.cents&&!days;
+  const terms=requiresPayment?'Escolha a forma de pagamento na próxima etapa.':days?`O teste de ${days} ${days===1?'dia':'dias'} começa ao confirmar. Ao final, o acesso depende de pagamento. Não há cobrança automática.`:'Este plano é gratuito.';
   modal('Confirmar plano',form(`<p><strong>${esc(q.name)} · ${platformCycles[q.cycle]}</strong></p>
-    <p>${money(q.cents)} por ${q.cycle==='monthly'?'mês':'ano'} para toda a conta.</p><p class="sub">${terms}</p>`,days?'Iniciar teste grátis':'Ativar plano'));
+    <p>${money(q.cents)} por ${q.cycle==='monthly'?'mês':'ano'} para toda a conta.</p><p class="sub">${terms}</p>`,requiresPayment?'Continuar para pagamento':days?'Iniciar teste grátis':'Ativar plano'));
   dialog.querySelector('form').onsubmit=submit(async()=>{
     try{await api('account-plan',{offer:q.id,cycle:q.cycle,revision:q.revision,accepted:true});}
     catch(err){
       if(err.status!==409)throw err;
       dialog.close();await refresh(true);notice(err.message);return;
     }
-    dialog.close();await refresh(true);notice(days?'Teste grátis iniciado.':'Plano ativado.');
+    dialog.close();await refresh(true);if(!requiresPayment)notice(days?'Teste grátis iniciado.':'Plano ativado.');
   });
 }
 function checkoutDialog(q){
+  const test=q.environment==='sandbox',per=q.cycle==='annual'?'ano':'mês';
   let attempt=crypto.randomUUID();
-  modal('Checkout',form(`<h3>${esc(q.name)} · ${platformCycles[q.cycle]}</h3><p><strong>${money(q.cents)}</strong> por ${q.cycle==='monthly'?'mês':'ano'} · primeiro vencimento em ${esc(shortDate(q.due))}.</p>
-    <p class="sub">Homologação do plano e dos módulos incluídos. Os adicionais contratados separadamente ficam fora desta simulação.</p>
-    <label>Meio de pagamento<select name="method"><option value="PIX">Pix · QR Code a cada vencimento</option><option value="CREDIT_CARD">Cartão de crédito · assinatura</option></select></label>
-    <fieldset hidden disabled data-card><legend>Cartão fictício</legend>
-    <label>Número do cartão de teste<input name="number" required inputmode="numeric" autocomplete="off" maxlength="23" value="4444 4444 4444 4444"></label>
-    <div class="billing-card-fields"><label>Mês<input name="month" required inputmode="numeric" maxlength="2" value="12"></label>
-    <label>Ano<input name="year" required inputmode="numeric" maxlength="4" value="${new Date().getFullYear()+2}"></label>
-    <label>Código de teste<input name="ccv" type="password" required inputmode="numeric" maxlength="3" autocomplete="off" value="123"></label></div>
-    <small>Use o cartão preenchido para aprovar. Para testar recusa, use 5184 0197 4037 3151.</small></fieldset>
-    <label class="check"><input type="checkbox" required>Autorizo a simulação da assinatura pelo valor e período acima.</label>`,'Confirmar teste'));
-  const f=dialog.querySelector('form');
-  f.elements.method.onchange=()=>{const fields=f.querySelector('[data-card]');fields.hidden=fields.disabled=f.elements.method.value!=='CREDIT_CARD';};
+  modal('Pagamento',form(`<div class="checkout-review"><strong>${esc(q.name)} · ${platformCycles[q.cycle]}</strong>
+    <b>${money(q.cents)} <small>/ ${per}</small></b><span>Primeiro vencimento em ${esc(shortDate(q.due))}</span></div>
+    ${test?'<p class="sub">Simulação sem cobrança real. Use somente os dados de teste.</p>':''}
+    <div class="payment-tabs" role="group" aria-label="Meio de pagamento">
+      <label><input type="radio" name="method" value="PIX" checked>Pix</label>
+      <label><input type="radio" name="method" value="CREDIT_CARD" ${q.cardReady===false?'disabled':''}>Cartão de crédito</label>
+    </div>
+    ${q.cardReady===false?'<small>Cartão temporariamente indisponível. Você pode pagar com Pix.</small>':''}
+    <div class="renewal" data-pix>
+      <label class="pix-switch"><input name="automatic" type="checkbox" role="switch">Pix Automático</label>
+      <p aria-live="polite"></p>
+    </div>
+    ${test?'':`<label>Nome do titular<input name="name" required autocomplete="name" value="${esc(state.account.name)}" minlength="3" maxlength="100"></label>
+      <div class="billing-pair"><label>CPF ou CNPJ<input name="cpfCnpj" inputmode="numeric" required maxlength="18" autocomplete="off"></label>
+      <label>Telefone com DDD<input name="phone" inputmode="tel" required maxlength="15" autocomplete="tel-national"></label></div>`}
+    <fieldset hidden disabled data-card>
+      <label>Número do cartão<input name="number" required inputmode="numeric" autocomplete="off" maxlength="23" placeholder="0000 0000 0000 0000" value="${test?'4444 4444 4444 4444':''}"></label>
+      <div class="billing-card-fields"><label>Mês<input name="month" required inputmode="numeric" maxlength="2" placeholder="MM" value="${test?'12':''}"></label>
+      <label>Ano<input name="year" required inputmode="numeric" maxlength="4" placeholder="AAAA" value="${test?new Date().getFullYear()+2:''}"></label>
+      <label>CVV<input name="ccv" type="password" required inputmode="numeric" maxlength="4" autocomplete="off" placeholder="•••" value="${test?'123':''}"></label></div>
+      ${test?'<small>Use o cartão preenchido para aprovar. Para testar recusa, use 5184 0197 4037 3151.</small>':
+        '<div class="billing-pair"><label>CEP de cobrança<input name="postalCode" required autocomplete="postal-code" inputmode="numeric" maxlength="9"></label><label>Número<input name="addressNumber" required maxlength="20"></label></div>'}
+    </fieldset>
+    <label class="check"><input name="consent" type="checkbox" required><span data-terms></span></label>`,'Gerar QR Code'));
+  const f=dialog.querySelector('form'),fields=f.querySelector('[data-card]'),pix=f.querySelector('[data-pix]');
+  f.classList.add('checkout-form');
+  function update(){
+    const card=f.elements.method.value==='CREDIT_CARD',auto=!card&&f.elements.automatic.checked;
+    fields.hidden=fields.disabled=!card;
+    pix.hidden=card;
+    pix.querySelector('p').textContent=auto?'Pague o primeiro Pix e autorize os próximos débitos no aplicativo do banco.':'Você paga cada vencimento com um novo QR Code.';
+    f.elements.consent.checked=false;
+    f.querySelector('[data-terms]').textContent=test?'Confirmo a simulação desta assinatura.':
+      card?`Autorizo a cobrança de ${money(q.cents)} por ${per} no cartão até o cancelamento.`:
+      `Confirmo a assinatura de ${money(q.cents)} por ${per} via Pix${auto?' com opção de débito automático no banco':''}.`;
+    f.querySelector('[type=submit]').textContent=test?'Confirmar teste':card?'Assinar com cartão':auto?'Gerar QR do Pix Automático':'Gerar QR Code';
+  }
+  for(const option of f.querySelectorAll('[name=method],[name=automatic]'))option.onchange=update;
+  update();
+  const wipe=()=>{for(const input of fields.querySelectorAll('input'))input.value='';};
+  dialog.addEventListener('close',wipe,{once:true});
   f.onsubmit=submit(async data=>{
     const card=data.method==='CREDIT_CARD'?{number:data.number,month:data.month,year:data.year,ccv:data.ccv}:undefined;
+    const payer=test?undefined:{name:data.name,cpfCnpj:data.cpfCnpj,phone:data.phone,postalCode:data.postalCode,addressNumber:data.addressNumber};
+    const automatic=!card&&data.automatic==='on';
+    f.inert=true;
     try{
-      await api('billing/checkout',{attempt,plan:q.plan,cycle:q.cycle,cents:q.cents,due:q.due,revision:q.revision,method:data.method,card,accepted:true});
+      await api('billing/checkout',{attempt,plan:q.plan,cycle:q.cycle,cents:q.cents,due:q.due,revision:q.revision,
+        method:data.method,automatic,environment:q.environment,payer,card,accepted:data.consent==='on'});
     }catch(err){
-      // Only a definitive refusal closes this attempt. A timeout can still leave an active order.
       if(err.status===422){
         attempt=crypto.randomUUID();
-        throw Error('Operação recusada. Confira os dados de teste ou escolha outro meio de pagamento.');
+        throw Error(automatic?err.message:'Operação recusada. Confira os dados ou escolha outro meio de pagamento.');
       }
       if(!err.status||err.status>=500||err.status===409){
-        dialog.close();
-        render();
+        dialog.close();render();
         notice('Confira a situação da contratação antes de tentar novamente.');
         return;
       }
       throw err;
-    }
-    dialog.close();render();
+    }finally{f.inert=false;}
+    dialog.close();await refresh(true);
   });
 }
 
@@ -1019,7 +1055,7 @@ function bookingDialog(provider){
   });
 }
 function openInvoiceList(platform){
-  showInvoices($('#invoices-list'),{api,esc,money,shortDate,modal,platform,pilot:!platform && state.subscription?.checkout});
+  showInvoices($('#invoices-list'),{api,esc,money,shortDate,modal,platform,pilot:!platform && state.subscription?.billingEnvironment==='sandbox'});
 }
 function accountPage(){
   const owner=!!state.subscription,name=owner?state.account.customerName:state.account.name;
@@ -1166,8 +1202,8 @@ async function refresh(force=false) {
     return;
   }
   if(data.entitlement?.blocked&&!state?.entitlement?.blocked&&dialog.open)dialog.close();
-  if(data.entitlement?.status==='sandbox'&&(state?.subscription?.onboarding?.checkout_at||state?.entitlement?.blocked)){
-    notice('Pagamento de teste confirmado. Acesso liberado.');
+  if(['paid','sandbox'].includes(data.entitlement?.status)&&(state?.subscription?.onboarding?.checkout_at||state?.entitlement?.blocked)){
+    notice(data.entitlement.status==='paid'?'Pagamento confirmado. Acesso liberado.':'Pagamento de teste confirmado. Acesso liberado.');
   }
   const changed=JSON.stringify(state)!==JSON.stringify(data);
   state=data;unit=data.unit?.id ?? null;if(force||changed)render();

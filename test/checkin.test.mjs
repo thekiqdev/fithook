@@ -461,6 +461,7 @@ test('primeira visita, presença, repetição, convites e isolamento entre unida
     assert.equal(settings.configured,false);assert.equal(settings.ready,false);
     assert.equal((await request('billing/plans',null,other.cookie)).status,403);
     assert.equal((await request('billing/status',null,staff.cookie)).status,403);
+    assert.equal((await request('billing/pix-mode',{id:'teste',automatic:true},staff.cookie)).status,403);
     const rows=(await platform('')).data.customers;
     assert.equal(rows.length,2);
     const first=rows.find(c=>c.email===user.email), second=rows.find(c=>c.id!==first.id);
