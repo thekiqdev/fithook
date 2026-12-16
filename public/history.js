@@ -67,7 +67,7 @@ export function showHistory(target,{unit,role,api,esc,providerTag,modal,dialog,n
           <span>${data.page} de ${data.pages}</span>
           <button class="btn small" data-step="1" ${data.page===data.pages?'disabled':''}>Próxima</button></div>`:''}`;
       for(const b of results.querySelectorAll('[data-step]'))b.onclick=()=>{
-        filters.page=data.page+Number(b.dataset.step);load();form.scrollIntoView({block:'start'});
+        filters.page=data.page+Number(b.dataset.step);load();form.closest('.panel').scrollIntoView({block:'start'});
       };
       coverage.innerHTML=`<h2>Cobertura da unidade</h2><p>Intervalo entre o primeiro e o último registro da API ou de importação. Simulações e homologações ficam de fora. Dias sem registro podem indicar falta de dados.</p>
         ${providers.map(p=>{

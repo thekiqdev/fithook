@@ -203,6 +203,7 @@ async function readBody(req,limit) {
   reject(400,'Dados inválidos.');
 }
 const files = {
+  '/mobile.css':['mobile.css','text/css'],
   '/account-plan.js':['account-plan.js','text/javascript'],
   '/favicon.ico':['favicon.ico','image/x-icon'],
   '/favicon.svg':['favicon.svg','image/svg+xml'],

@@ -41,6 +41,7 @@ test('piloto HTTPS permite login e convites e compartilha o roteiro entre os per
   }
   assert.equal((await call('/')).status,200);
   assert.equal((await call('/landing.js')).status,200);
+  assert.equal((await call('/mobile.css')).status,200);
   for(const icon of ['/favicon.svg','/favicon.ico','/apple-touch-icon.png']){
     assert.equal((await call(icon)).status,200);
   }

@@ -120,7 +120,51 @@ const questions = [
   ['Preciso instalar um aplicativo?', 'Você acessa o fithook pelo navegador do celular ou do computador. A equipe pode entrar com seus próprios convites.']
 ];
 
-export function showLanding(app,{brand,icon,avatar,esc,money,signedIn}) {
+function planCard(plan,{icon,esc,money,signup,canChoose}){
+  const card=document.createElement('article');
+  const cycles=[['monthly','Mensal'],['annual','Anual']].filter(([key])=>plan[key+'_cents']!=null);
+  const {monthly_cents:monthly,annual_cents:annual}=plan;
+  const saving=monthly>0&&annual>0?Math.max(0,12*monthly-annual):0;
+  const discount=saving?Math.floor(100*saving/(12*monthly)):0;
+  card.innerHTML=`
+    <div class="lp-rate">
+      <div class="lp-rate-title">
+        <h3><span class="logomark" aria-hidden="true"><i></i><i></i><i></i></span>${esc(plan.name)}</h3>
+        <span class="lp-trial" hidden></span>
+      </div>
+      <div class="lp-cycles" role="group" aria-label="Período do plano ${esc(plan.name)}" ${cycles.length===1?'hidden':''}>
+        ${cycles.map(([key,label])=>`<button type="button" class="lp-period" data-cycle="${key}">${label}${key==='annual'&&discount?`<span>−${discount}%</span>`:''}</button>`).join('')}
+      </div>
+      <div class="lp-amount" aria-live="polite" aria-atomic="true"></div>
+    </div>
+    <div class="lp-benefits">
+      ${plan.modules.length?`<h4>O que está incluído</h4>
+        <ul>${plan.modules.map(name=>`<li>${icon('check')}${esc(name)}</li>`).join('')}</ul>`:''}
+      ${canChoose?`<button class="lp-button" data-action="signup" data-offer="${esc(plan.id)}"></button>`:signup('Criar conta')}
+    </div>`;
+  const buttons=card.querySelectorAll('.lp-period');
+  const trial=card.querySelector('.lp-trial');
+  const cta=card.querySelector('.lp-button');
+  function select(key){
+    for(const button of buttons)button.setAttribute('aria-pressed',String(button.dataset.cycle===key));
+    const cents=plan[key+'_cents'];
+    const days=cents>0?plan.trial_days:0;
+    trial.hidden=!days;
+    trial.innerHTML=days?`${icon('clock')}${days} ${days===1?'dia':'dias'} grátis`:'';
+    const yearly=key==='annual';
+    const detail=yearly&&cents>0?`Equivale a ${money(Math.round(cents/12))} por mês.`:
+      saving?`Economize ${money(saving)} com o plano anual.`:'';
+    card.querySelector('.lp-amount').innerHTML=`
+      <p>${cents?`<strong>${money(cents)}</strong> / ${yearly?'ano':'mês'}`:'<strong>Grátis</strong>'}</p>
+      ${detail?`<small>${detail}</small>`:''}`;
+    if(canChoose)cta.textContent=days?'Começar teste grátis':'Escolher este plano';
+  }
+  for(const button of buttons)button.onclick=()=>select(button.dataset.cycle);
+  select(cycles[0][0]);
+  return card;
+}
+
+export function showLanding(app,{brand,icon,avatar,esc,money,signedIn,phoneLink}) {
   const signup=label=>signedIn?'<a class="lp-button" href="/">Abrir painel</a>':`<button class="lp-button" data-action="signup">${label}</button>`;
   app.innerHTML=`<div class="landing" id="inicio">
     <header class="lp-header"><div class="lp-wrap">
@@ -129,9 +173,12 @@ export function showLanding(app,{brand,icon,avatar,esc,money,signedIn}) {
         <a href="#recursos">Recursos</a><a href="#conexoes">Na prática</a><a href="#precos">Planos</a><a href="#duvidas">Dúvidas</a>
       </nav>
       <div class="lp-actions">${signedIn?'':'<button data-action="login">Entrar</button>'}${signup('Criar conta')}
-        <button class="lp-menu" aria-expanded="false" aria-controls="lp-links" aria-label="Menu"><i></i><i></i></button>
       </div>
-    </div></header>
+      </div></header>
+      <nav class="mobile-nav" aria-label="Atalhos do site">
+        ${phoneLink('#inicio','Início','today',true)}${phoneLink('#recursos','Recursos','layers')}${phoneLink('#precos','Planos','plans')}
+        <button type="button" data-action="public-menu" aria-haspopup="dialog"><span>${icon('more')}</span><b>Mais</b></button>
+      </nav>
     <main>
       <section class="lp-hero">
         <img src="/futevolei.webp" width="1859" height="846" alt="Professor de futevôlei orientando uma turma na quadra de areia" fetchpriority="high">
@@ -171,7 +218,7 @@ export function showLanding(app,{brand,icon,avatar,esc,money,signedIn}) {
       </div></section>
       <section class="lp-wrap lp-section lp-pricing" id="precos">
         <p class="lp-label">Planos do fithook</p><h2>Escolha o plano da sua equipe.</h2>
-        <div class="lp-offers" aria-live="polite">Consultando planos…</div>
+        <div class="lp-offers"><span role="status">Consultando planos…</span></div>
       </section>
       <section class="lp-wrap lp-section lp-faq" id="duvidas"><h2>Perguntas frequentes</h2>
         <div>${questions.map(([q,a])=>`<details><summary>${q}${icon('plus')}</summary><p>${a}</p></details>`).join('')}</div>
@@ -181,14 +228,17 @@ export function showLanding(app,{brand,icon,avatar,esc,money,signedIn}) {
     <footer class="lp-wrap"><a href="#inicio">${brand}</a><span>© ${new Date().getFullYear()} fithook</span></footer>
   </div>`;
   const root=app.querySelector('.landing');
-  const menu=root.querySelector('.lp-menu');
-  const setMenu=open=>{
-    menu.setAttribute('aria-expanded',String(open));
-    root.querySelector('nav').classList.toggle('lp-open',open);
-  };
-  menu.onclick=()=>setMenu(menu.getAttribute('aria-expanded')!=='true');
-  root.onclick=e=>{if(!menu.contains(e.target))setMenu(false);};
-  root.onkeydown=e=>{if(e.key==='Escape' && menu.getAttribute('aria-expanded')==='true'){setMenu(false);menu.focus();}};
+  const dock=root.querySelector('.mobile-nav');
+  const sections=new IntersectionObserver(entries=>{
+    if(!root.isConnected){sections.disconnect();return;}
+    for(const entry of entries){
+      if(!entry.isIntersecting)continue;
+      const hash='#'+(entry.target.id||'inicio');
+      dock.querySelector('[aria-current]')?.removeAttribute('aria-current');
+      (dock.querySelector(`[href="${hash}"]`)||dock.querySelector('button')).setAttribute('aria-current','location');
+    }
+  },{rootMargin:'-15% 0px -45% 0px'});
+  for(const section of root.querySelectorAll('main>section[id],.lp-hero'))sections.observe(section);
 
   const options=root.querySelectorAll('[data-feature]');
   let stopDemo;
@@ -225,21 +275,10 @@ export function showLanding(app,{brand,icon,avatar,esc,money,signedIn}) {
       if(!response.ok)throw new Error();
       const {plans,onboarding}=await response.json();
       if(!root.isConnected)return;
-      const preview=onboarding&&!signedIn;
-      offers.innerHTML=plans.length?plans.map(plan=>`<article>
-        <h3>${esc(plan.name)}</h3>
-        ${[['monthly','mês'],['annual','ano']].filter(([key])=>plan[key+'_cents']!==null).map(([key,label],i)=>{
-          const price=`<strong>${money(plan[key+'_cents'])}</strong> / ${label}`;
-          return preview?`<button class="lp-period" data-cycle="${key}" aria-pressed="${i===0}">${price}</button>`:`<p>${price}</p>`;
-        }).join('')}
-        ${plan.trial_days&&(plan.monthly_cents>0||plan.annual_cents>0)?`<p>${plan.trial_days} ${plan.trial_days===1?'dia':'dias'} de teste grátis${[plan.monthly_cents,plan.annual_cents].includes(0)?' no ciclo pago':''}</p>`:''}
-        <ul>${plan.modules.map(name=>`<li>${icon('check')}${esc(name)}</li>`).join('')}</ul>${preview?`<button class="lp-button" data-action="signup" data-offer="${plan.id}">Escolher este plano</button>`:signup('Criar conta')}
-        </article>`).join(''):`<div><p>Os planos serão publicados em breve.</p>${signup('Criar conta')}</div>`;
-      for(const button of offers.querySelectorAll('.lp-period'))button.onclick=()=>{
-        for(const other of button.parentElement.querySelectorAll('.lp-period'))other.setAttribute('aria-pressed',String(other===button));
-      };
+      if(plans.length)offers.replaceChildren(...plans.map(plan=>planCard(plan,{icon,esc,money,signup,canChoose:onboarding&&!signedIn})));
+      else offers.innerHTML=`<div><p>Os planos serão publicados em breve.</p>${signup('Criar conta')}</div>`;
     }catch{
-      offers.innerHTML='<div><p>Não foi possível carregar os planos.</p><button class="lp-button">Tentar novamente</button></div>';
+      offers.innerHTML='<div><p role="alert">Não foi possível carregar os planos.</p><button class="lp-button">Tentar novamente</button></div>';
       offers.querySelector('button').onclick=loadPlans;
     }
   }

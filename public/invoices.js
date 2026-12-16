@@ -28,7 +28,10 @@ export function showInvoices(target,{api,esc,money,shortDate,modal,platform,pilo
           <td data-label="Vencimento">${esc(shortDate(r.due))}</td><td data-label="Valor">${money(r.cents)}</td><td data-label="Situação"><span class="invoice-status ${r.bucket}">${esc(statusName(r))}</span></td>
           <td><button type="button" class="btn small" data-index="${i}" aria-label="Ver fatura ${esc(r.payment)}">Detalhes</button></td></tr>`).join('')}</tbody></table></div>`:`<p class="empty">${empty}</p>`}
         ${data.pages>1?`<div class="invoice-pagination"><button class="btn small" data-step="-1" ${data.page===1?'disabled':''}>Anterior</button><span>${data.page} de ${data.pages}</span><button class="btn small" data-step="1" ${data.page===data.pages?'disabled':''}>Próxima</button></div>`:''}`;
-      for(const b of results.querySelectorAll('[data-step]'))b.onclick=()=>load(data.page+Number(b.dataset.step));
+      for(const b of results.querySelectorAll('[data-step]'))b.onclick=()=>{
+        load(data.page+Number(b.dataset.step));
+        target.scrollIntoView({block:'start'});
+      };
       for(const b of results.querySelectorAll('[data-index]'))b.onclick=()=>{
         const r=data.rows[Number(b.dataset.index)];
         const daysLate=r.bucket==='late'?Math.max(0,Math.round((Date.parse(data.day)-Date.parse(r.due))/86400000)):0;

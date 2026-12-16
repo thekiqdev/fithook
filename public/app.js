@@ -12,6 +12,14 @@ const $ = selector => document.querySelector(selector);
 const app = $('#app'), dialog = $('#dialog'), formContent = $('#form-content');
 const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const paths = {
+  profile:'<circle cx="12" cy="8" r="4"/><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/>',
+  more:'<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',
+  help:'<circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4.7 2.5Q12 12.5 12 14m0 3h.01"/>',
+  wallet:'<path d="M20 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5m18 6h-5a3 3 0 1 0 0 6h5m-5-3h.1"/>',
+  today:'<path d="M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>',
+  search:'<circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/>',
+  sliders:'<path d="M3 6h4m4 0h10M3 18h10m4 0h4M3 12h12m4 0h2"/><circle cx="9" cy="6" r="2"/><circle cx="17" cy="12" r="2"/><circle cx="15" cy="18" r="2"/>',
+  bill:'<path d="M5 3v18l3-2 4 2 4-2 3 2V3l-3 2-4-2-4 2-3-2Zm4 6h6m-6 5h5"/>',
   repasses:'<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 10h18M7 15h4"/>',
   settings:'<path d="M3 7h7m4 0h7M3 17h11m4 0h3"/><circle cx="12" cy="7" r="2"/><circle cx="16" cy="17" r="2"/>',
   layers:'<path d="m12 3 9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5"/>',
@@ -133,6 +141,8 @@ function dashboard() {
   const welcome=guide?.first?`Boas-vindas, ${esc(state.account.name.trim().split(/\s+/)[0])}!`:'Painel de hoje';
   const visits=dayVisits().filter(fromOrigin), open=visits.filter(isPending);
   const rows=filter==='pending'?open:visits;
+  const confirmed=visits.filter(v=>v.confirmed).length;
+  const percent=visits.length?Math.round(100*confirmed/visits.length):0;
   const date=labelDate.format(new Date());
   const pilot=state.subscription?.homeGuide!=null;
   const canRegister=hasModule('plans')||hasModule('link');
@@ -144,7 +154,8 @@ function dashboard() {
   ${accessMessage()}${guidePanel(guide)}
   ${hasModule('link')?sourceFilter(hasModule('plans')):''}
   <section class="metrics" aria-label="Resumo do dia">
-  <div class="metric hero"><div class="track"></div><div class="metric-label">${icon('check')}Check-ins confirmados</div><div><strong class="number">${visits.filter(v=>v.confirmed).length}</strong><small>de ${visits.length} entradas hoje${pilot&&visits.some(v=>v.confirmed&&!realVisit(v))?' · inclui testes ou eventos sem classificação':''}</small></div></div>
+  <div class="metric hero"><div class="track"></div><div class="metric-label">${icon('check')}Check-ins confirmados</div><div><strong class="number">${confirmed}</strong><small>de ${visits.length} entradas hoje${pilot&&visits.some(v=>v.confirmed&&!realVisit(v))?' · inclui testes ou eventos sem classificação':''}</small></div>
+    <div class="day-ring" aria-hidden="true"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="43"/><circle cx="50" cy="50" r="43" pathLength="100" stroke-dasharray="${percent} 100"/></svg><b>${percent}%</b></div></div>
   <div class="metric"><div class="metric-label">${icon('clock')}Pendências</div><div><strong class="number">${open.length}</strong><small>Aguardando resolução</small></div></div>
   ${pilot&&!canRegister&&!hasModule('users')?`<div class="metric"><div class="metric-label">${icon('plans')}Módulos ativos</div><div><strong class="number">${state.modules.length}</strong><small>Nesta unidade</small></div></div>`:
     pilot&&!hasModule('link')?`<div class="metric"><div class="metric-label">${icon('users')}Alunos ativos</div><div><strong class="number">${state.students.filter(s=>s.status==='active').length}</strong><small>Nesta unidade</small></div></div>`:
@@ -210,7 +221,7 @@ function studentRows() {
   return `<table class="student-table"><thead><tr><th>Aluno</th><th>Formas de acesso</th><th>Plano particular</th><th class="contact-col">WhatsApp</th></tr></thead><tbody>${rows.map(s=>`<tr>
     <td><button type="button" data-action="profile:${s.id}" class="person student-name" aria-label="Abrir ficha de ${esc(s.name)}">${avatar(s.name,s.id)}<span>${esc(s.name)}</span></button>${s.status==='paused'?'<small class="badge paused">Pausado</small>':''}</td>
     <td><div class="profile-tags">${studentOrigins(s).map(providerTag).join('')}</div></td>
-    <td>${s.plan?esc(planSummary(s)):'—'}</td><td class="contact-col">${s.whatsapp?whatsappLink(s,icon('whatsapp'),'student-contact'):`<span class="student-contact unavailable" role="img" aria-label="WhatsApp não informado" title="Adicione o WhatsApp na ficha do aluno">${icon('whatsapp')}</span>`}</td></tr>`).join('')}</tbody></table>`;
+      <td ${s.plan?'':'class="no-plan"'}>${s.plan?esc(planSummary(s)):'—'}</td><td class="contact-col">${s.whatsapp?whatsappLink(s,icon('whatsapp'),'student-contact'):`<span class="student-contact unavailable" role="img" aria-label="WhatsApp não informado" title="Adicione o WhatsApp na ficha do aluno">${icon('whatsapp')}</span>`}</td></tr>`).join('')}</tbody></table>`;
 }
 const rankMonthFormat=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit'});
 let rankMonth=rankMonthFormat.format(Date.now());
@@ -305,7 +316,7 @@ function resolveRegistration(v) {
 }
 function students() {
   return `<div class="heading"><div><h1>${moduleTitle('users')}</h1><p class="sub">${state.students.length} cadastros na unidade</p></div><div class="actions">${state.unit.enrollment?btn('new','Cadastrar aluno','primary','plus'):''}</div></div>
-  <section class="panel"><div class="panel-head"><h2>Alunos cadastrados</h2><input class="search" id="search" aria-label="Buscar aluno" placeholder="Nome ou identificador" value="${esc(search)}"></div><div class="table-wrap" id="student-rows">${studentRows()}</div><div class="enroll"><strong>Novos cadastros ${state.unit.enrollment?'abertos':'pausados'}</strong>${state.unit.enrollment?btn('invite','Link de convite','small','link'):''}${canAdmin()?btn('enrollment',state.unit.enrollment?'Pausar novos cadastros':'Abrir novos cadastros','small'):''}</div></section>`;
+  <section class="panel"><div class="panel-head"><h2>Alunos cadastrados</h2>${icon('search')}<input class="search" id="search" aria-label="Buscar aluno" placeholder="Nome ou identificador" value="${esc(search)}"></div><div class="table-wrap" id="student-rows">${studentRows()}</div><div class="enroll"><strong>Novos cadastros ${state.unit.enrollment?'abertos':'pausados'}</strong>${state.unit.enrollment?btn('invite','Link de convite','small','link'):''}${canAdmin()?btn('enrollment',state.unit.enrollment?'Pausar novos cadastros':'Abrir novos cadastros','small'):''}</div></section>`;
 }
 function connections() {
   const today=dayVisits();
@@ -619,7 +630,7 @@ async function loadDirectory(target,customerId){
     const {customers}=await api('admin/accounts');
     if(!target.isConnected)return;
     target.innerHTML=`<div class="heading"><h1>Contas clientes</h1></div><section class="panel"><div class="panel-head">
-      <h2>Contas <span class="count" id="directory-count"></span></h2><input class="search" type="search" id="directory-search" aria-label="Buscar contas" placeholder="Conta, responsável ou e-mail"></div>
+      <h2>Contas <span class="count" id="directory-count"></span></h2>${icon('search')}<input class="search" type="search" id="directory-search" aria-label="Buscar contas" placeholder="Conta, responsável ou e-mail"></div>
       <div class="table-wrap" id="directory-rows" aria-live="polite"></div></section>`;
     const input=$('#directory-search');
     function show(){
@@ -926,6 +937,36 @@ async function settingsPage(target,section){
     };
   }catch(err){if(body.isConnected)body.innerHTML=`<p role="alert">${esc(err.message)} ${btn('reload-directory','Tentar novamente','small')}</p>`;}
 }
+// Keep the phone shortcuts in sync with the same per-unit permissions as the sidebar.
+function phoneLink(href,label,symbol,current){
+  return `<a href="${href}" ${current?'aria-current="page"':''}><span>${icon(symbol)}</span><b>${esc(label)}</b></a>`;
+}
+function phoneSections(){
+  const destinations=[['home','Hoje','today'],...state.modules.map(m=>[
+    m.key,m.key==='repasses'?'Financeiro':m.name,m.key==='repasses'&&m.icon==='plans'?'wallet':m.icon
+  ])];
+  if(hasModule('link'))destinations.push(['history','Histórico','clock']);
+  if(state.account)destinations.push(['account','Minha conta','profile']);
+  if(state.subscription)destinations.push(['invoices','Faturas','bill']);
+  const tabs=['home','calendar','users'].filter(key=>destinations.some(([k])=>k===key));
+  const arrival=!state.entitlement?.blocked&&(hasModule('plans')||hasModule('link'));
+  const rest=destinations.filter(([k])=>!tabs.includes(k));
+  const active=k=>page===k||(k==='account'&&page==='subscription');
+  const link=([key,label,symbol])=>phoneLink(key==='repasses'?payoutRoutes.indicators:pageHash[key]||'#',label,symbol,active(key));
+  const items=tabs.map(key=>link(destinations.find(([k])=>k===key)));
+  if(arrival)items.splice(Math.ceil(items.length/2),0,`<button type="button" data-action="court" class="arrival" aria-label="Registrar chegada"><span>${icon('plus')}</span><b>Chegada</b></button>`);
+  const shift=state.subscription?.homeGuide==null;
+  if(rest.length||shift)items.push(`<button type="button" data-action="mobile-menu" aria-haspopup="dialog" ${rest.some(([k])=>active(k))?'aria-current="location"':''}><span>${icon('more')}</span><b>Mais</b></button>`);
+  return {bar:`<nav class="mobile-nav" aria-label="Atalhos da unidade">${items.join('')}</nav>`,
+    menu:`<nav class="mobile-menu" aria-label="Mais opções">${rest.map(link).join('')}${shift?`<button data-action="pilot-shift"><span>${icon('pulse')}</span><b>Roteiro do turno</b></button>`:''}</nav>`};
+}
+function adminMenu(){
+  const settings=[['geral','Geral','settings'],['integracoes','Integrações','link'],['modulos','Módulos','layers'],['integracoes/pagamentos/asaas','Pagamentos','plans']];
+  return `<nav class="mobile-menu" aria-label="Configurações">${settings.map(([k,l,symbol])=>{
+    const href='#configuracoes/'+k;
+    return phoneLink(href,l,symbol,location.hash===href||k==='geral'&&location.hash==='#configuracoes');
+  }).join('')}</nav>${btn('logout','Sair da conta','danger')}`;
+}
 function platformPanel(){
   page='directory';
   activeCustomer=null;
@@ -939,7 +980,13 @@ function platformPanel(){
   app.innerHTML=`<div class="layout"><aside class="rail">${brand}<nav class="nav platform-nav" aria-label="Administração"><a class="platform-link" href="#contas" ${catalog || finance || section?'':'aria-current="page"'}>${icon('directory')}Contas clientes</a>
     <a class="platform-link" href="#planos-saas" ${catalog?'aria-current="page"':''}>${icon('plans')}Planos</a><a class="platform-link" href="#financeiro" ${finance?'aria-current="page"':''}>${icon('ranking')}Financeiro</a><a class="platform-link" href="#configuracoes" ${section?'aria-current="page"':''}>${icon('settings')}Configurações</a>
     ${section?`<div class="settings-nav" role="group" aria-label="Seções de configurações">${[['geral','Geral','home'],['integracoes','Integrações','link'],['modulos','Módulos','layers']].map(([key,label,symbol])=>`<a href="#configuracoes/${key}" ${section===key?'aria-current="page"':''}>${icon(symbol)}${label}</a>`).join('')}</div>`:''}</nav></aside>
-    <main class="main"><header class="top"><strong>Superadmin</strong>${btn('logout','Sair da conta','small')}</header>
+    <nav class="mobile-nav" aria-label="Atalhos de administração">
+      ${phoneLink('#contas','Contas','directory',!catalog&&!finance&&!section)}
+      ${phoneLink('#planos-saas','Planos','plans',catalog)}
+      ${phoneLink('#financeiro','Financeiro','ranking',finance)}
+      <button type="button" data-action="mobile-menu" aria-haspopup="dialog" ${section?'aria-current="location"':''}><span>${icon('more')}</span><b>Mais</b></button>
+    </nav>
+    <main class="main"><header class="top">${brand}<strong>Superadmin</strong>${btn('logout','Sair da conta','small')}</header>
     <div class="content" id="platform-content"><p class="empty">Carregando…</p></div></main></div>`;
   if(finance){
     const target=$('#platform-content');
@@ -960,6 +1007,8 @@ window.addEventListener('hashchange',()=>{
     return;
   }
   if(!state)return;
+  if(dialog.open&&dialog.querySelector('.mobile-menu'))dialog.close();
+  if(app.querySelector('.mobile-nav')?.offsetWidth)window.scrollTo(0,0);
   if(state.account?.superadmin){platformPanel();return;}
   page=pageFromHash();render();
 });
@@ -1063,8 +1112,35 @@ function bookingDialog(provider){
     else notice(well?'Recebimento habilitado.':'Agenda TotalPass conectada.');
   });
 }
+function phoneFilters(target){
+  const form=target.querySelector('.invoice-filters');
+  const toggle=document.createElement('button');
+  toggle.type='button';
+  toggle.className='phone-filters';
+  form.id=target.id+'-filters';
+  toggle.setAttribute('aria-controls',form.id);
+  toggle.setAttribute('aria-expanded','false');
+  form.before(toggle);
+  function summary(){
+    const {env,group}=form.elements;
+    const description=env?[env,group].map(field=>field.selectedOptions[0]?.textContent).join(' · '):
+      Object.entries(historyFilters).some(([key,value])=>key!=='page'&&value)?'Filtros aplicados':'Todos os check-ins';
+    toggle.innerHTML=`${icon('sliders')}Filtros<small>${esc(description)}</small>`;
+  }
+  toggle.onclick=()=>toggle.setAttribute('aria-expanded',String(toggle.getAttribute('aria-expanded')!=='true'));
+  form.addEventListener('change',summary);
+  for(const event of ['submit','reset'])form.addEventListener(event,()=>{
+    if(toggle.offsetWidth){
+      toggle.setAttribute('aria-expanded','false');
+      toggle.focus();
+    }
+    summary();
+  });
+  summary();
+}
 function openInvoiceList(platform){
   showInvoices($('#invoices-list'),{api,esc,money,shortDate,modal,platform,pilot:!platform && state.subscription?.billingEnvironment==='sandbox'});
+  phoneFilters($('#invoices-list'));
 }
 function accountPage(){
   const owner=!!state.subscription,name=owner?state.account.customerName:state.account.name;
@@ -1165,13 +1241,17 @@ function render() {
   if(!Object.hasOwn(pages,page) && !accountSection && !(page==='history' && hasModule('link'))){page='home';history.replaceState(null,'',location.pathname+location.search);}
   const unitOptions=state.units.map(u=>`<option value="${u.id}" ${u.id===unit?'selected':''}>${esc(u.name)}</option>`).join('');
   app.innerHTML=`<div class="layout"><aside class="rail">${brand}<nav class="nav" aria-label="Navegação principal">${Object.entries(pages).map(([key,label])=>`<button data-page="${key}" class="${(page===key || (key==='home' && page==='history'))?'active':''}" ${page===key?'aria-current="page"':''}>${icon(state.modules.find(m=>m.key===key)?.icon??(key==='subscription'?'plans':key))}${esc(label)}</button>`).join('')}</nav>${state.account?`<a class="railfoot account-entry" href="#minha-conta" ${accountSection?'aria-current="location"':''}><span class="avatar">${icon('users')}</span><span><strong>${esc(state.subscription?state.account.customerName:state.account.name)}</strong><small>Minha conta</small></span></a>`:`<div class="railfoot"><span class="avatar">${icon('users')}</span><div>Recepção<small>${roleNames[state.role]}</small></div></div>`}</aside>
-  <main class="main"><header class="top"><label class="unit">${icon('pin')}<select id="unit" aria-label="Selecionar unidade">${unitOptions}${state.account?.customer&&!access?.blocked?'<option value="add">＋ Adicionar unidade</option>':''}</select></label><div class="tools">${state.account?btn('account','Minha conta','small'):'<span class="demo"><i></i>Demonstração</span>'+btn('login','Entrar','small')}</div></header><div class="content">${page==='history'?'<div id="checkin-history"></div>':page==='home'?dashboard():page==='calendar'?agendaPage():page==='users'?students():page==='plans'?plansPage():page==='ranking'?rankingPage():page==='repasses'?payoutsPage():accountSection?accountPage():connections()}</div></main></div>`;
+  ${phoneSections().bar}
+  <main class="main" data-screen="${page}"><header class="top">${brand}<label class="unit">${icon('pin')}<select id="unit" aria-label="Selecionar unidade">${unitOptions}${state.account?.customer&&!access?.blocked?'<option value="add">＋ Adicionar unidade</option>':''}</select></label><div class="tools">${state.account?btn('account','Minha conta','small')+`<a href="#minha-conta" class="mobile-profile" aria-label="Minha conta">${avatar(state.account.name,state.account.id)}</a>`:'<span class="demo"><i></i>Demonstração</span>'+btn('login','Entrar','small')}</div></header><div class="content">${page==='history'?'<div id="checkin-history"></div>':page==='home'?dashboard():page==='calendar'?agendaPage():page==='users'?students():page==='plans'?plansPage():page==='ranking'?rankingPage():page==='repasses'?payoutsPage():accountSection?accountPage():connections()}</div></main></div>`;
   if(page==='home'&&state.subscription?.firstHomePending){
     const subscription=state.subscription;
     api('first-home',{unit}).then(()=>{subscription.firstHomePending=undefined;}).catch(()=>{ /* retry on next refresh */ });
   }
   if(page==='calendar')loadAgenda();
-  if(page==='history')showHistory($('#checkin-history'),{unit:state.unit,role:state.role,api,esc,providerTag,modal,dialog,notice,filters:historyFilters});
+  if(page==='history'){
+    showHistory($('#checkin-history'),{unit:state.unit,role:state.role,api,esc,providerTag,modal,dialog,notice,filters:historyFilters});
+    phoneFilters($('#checkin-history'));
+  }
   if(page==='repasses')loadPayouts();
   if(page==='invoices')openInvoiceList(false);
   const plan=$('#account-plan');
@@ -1188,7 +1268,7 @@ function form(inner,submit) {return `<form>${inner}<p class="error" role="alert"
 function landing(signedIn=false) {
   clearTimeout(accessTimer);
   state=null;
-  showLanding(app,{brand,icon,avatar,esc,money,signedIn});
+  showLanding(app,{brand,icon,avatar,esc,money,signedIn,phoneLink});
   if(!signedIn&&location.hash.split('/')[0]==='#cadastro')
     beginSignup().catch(()=>notice('Não foi possível consultar os planos. Tente novamente.'));
 }
@@ -1224,7 +1304,8 @@ async function mutate(path,body) {
 }
 const searchKey = value => value.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR').trim();
 function openCourt() {
-  modal('Registrar chegada',form(`<label>Buscar aluno<input type="search" name="query" placeholder="Digite o nome" autocomplete="off" autofocus></label>
+  const autofocus=app.querySelector('.mobile-nav')?.offsetWidth?'':'autofocus';
+  modal('Registrar chegada',form(`<label>Buscar aluno<input type="search" name="query" placeholder="Digite o nome" autocomplete="off" ${autofocus}></label>
     <fieldset class="roster"><legend>Alunos da unidade</legend><div class="roster-options"></div></fieldset>
     <label class="source-field" hidden>Registrar por<select name="source"></select></label>
     <p class="court-detail" aria-live="polite"></p>`, 'Confirmar presença') + (hasModule('link')?btn('first-visit','Simular primeira visita','court-secondary'):''));
@@ -1284,7 +1365,12 @@ function openCourt() {
     notice(visit?.confirmed ? `Presença de ${s.name} confirmada.${usePrivate() && s.lessons ? ' Saldo: '+balance+' aula(s).' : ''}` : `Situação: ${statusNames[visit?.status]||'pendente'}.`);
   });
 }
+dialog.addEventListener('click',e=>{
+  if(e.target===dialog&&dialog.querySelector('.mobile-menu')&&e.clientY<dialog.getBoundingClientRect().top)dialog.close();
+});
 document.addEventListener('click',async e=>{
+  if(e.target.closest('.mobile-menu a'))dialog.close();
+  if(state&&e.target.closest('.mobile-nav a,.mobile-menu a')){search='';window.scrollTo(0,0);}
   const b=e.target.closest('button'); if (!b)return;
   if (b.dataset.page){
     page=b.dataset.page;search='';
@@ -1360,6 +1446,13 @@ document.addEventListener('click',async e=>{
     if(['edit-student','pause-student','delete-student'].includes(action)){studentAction(state.students.find(s=>s.id===Number(arg)),action);return;}
     if(action==='addlink'){addOperator(state.students.find(s=>s.id===Number(arg)));return;}
     if(action==='register'){resolveRegistration(state.visits.find(v=>v.id===Number(arg)));return;}
+    if(action==='mobile-menu'){modal('Mais opções',state.account?.superadmin?adminMenu():phoneSections().menu);return;}
+    if(action==='public-menu'){
+      modal('Mais opções',`<nav class="mobile-menu" aria-label="Sobre o fithook">
+        ${phoneLink('#conexoes','Na prática','link')}${phoneLink('#duvidas','Dúvidas','help')}
+        ${phoneLink('#precos','Planos','plans')}</nav>`);
+      return;
+    }
     if(action==='court'){openCourt();return;}
     if(action==='pilot-shift'){await openShift();return;}
     if(action==='first-visit'){dialog.close();}
