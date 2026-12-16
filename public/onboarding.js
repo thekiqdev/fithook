@@ -12,7 +12,7 @@ export function signupScreens({app,brand,esc,icon,money,submit,api,refresh,creat
           `<li ${i+1===step?'aria-current="step"':''} class="${i+1<step?'done':''}"><span>${i+1<step?icon('check'):i+1}</span>${label}</li>`).join('')}</ol>
       </div>
       <main class="join-main">
-        <div class="join-top">${step===1?'<a href="/">← Voltar ao início</a><button data-action="login">Já tenho conta</button>':'<span>Prévia local</span><button data-action="logout">Sair e continuar depois</button>'}</div>
+        <div class="join-top">${step===1?'<a href="/">← Voltar ao início</a><button data-action="login">Já tenho conta</button>':'<span>Cadastro salvo</span><button data-action="logout">Sair e continuar depois</button>'}</div>
         <section><p class="join-progress">Etapa ${step} de 4</p><h1 tabindex="-1">${title}</h1>
           <p class="join-sub">${subtitle}</p>${content}</section>
       </main></div>`;
@@ -25,7 +25,7 @@ export function signupScreens({app,brand,esc,icon,money,submit,api,refresh,creat
     const hint=plan?`<p class="join-choice">${icon('check')}<span><strong>${esc(plan.name)} · ${cycles[cycle]}</strong> · ${money(plan[cycle+'_cents'])}<small>Você pode mudar na próxima etapa.</small></span></p>`:
       offer?'<p class="join-choice">Essa oferta mudou. Escolha outra na próxima etapa.</p>':'';
     layout(1,'Crie sua conta','Cadastre seu negócio e a primeira unidade que você vai gerenciar.',
-      plans.length?`${hint}<form class="join-form">
+      `${plans.length?hint:'<p class="join-choice">Os planos serão publicados em breve. Você pode criar a conta agora e escolher o plano depois.</p>'}<form class="join-form">
       <label>Seu nome<input name="name" required maxlength="80" autocomplete="name" placeholder="Nome e sobrenome"></label>
       <label>E-mail<input type="email" name="email" required maxlength="254" autocomplete="email" placeholder="voce@exemplo.com"></label>
       <label>Senha<input type="password" name="password" required minlength="10" maxlength="128" autocomplete="new-password" placeholder="Pelo menos 10 caracteres"></label>
@@ -33,10 +33,8 @@ export function signupScreens({app,brand,esc,icon,money,submit,api,refresh,creat
         <label>Nome do negócio<input name="customerName" required maxlength="80" autocomplete="organization" placeholder="Ex. Arena Praia"></label>
         <label>Primeira unidade<input name="unitName" required maxlength="80" placeholder="Ex. Arena Praia Centro"></label>
       </div>
-      <p class="error" role="alert"></p><button class="btn primary" type="submit">Criar conta e continuar →</button></form>`:
-      '<p class="join-choice">Ainda não há planos disponíveis. Tente novamente mais tarde.</p>');
+      <p class="error" role="alert"></p><button class="btn primary" type="submit">Criar conta e continuar →</button></form>`);
     const f=app.querySelector('.join-form');
-    if(!f)return;
     const {customerName,unitName}=f.elements;
     let custom=false;
     customerName.oninput=()=>{if(!custom)unitName.value=customerName.value;};
@@ -64,7 +62,7 @@ export function signupScreens({app,brand,esc,icon,money,submit,api,refresh,creat
         <div class="join-review" aria-live="polite"></div>
         <p class="error" role="alert"></p>
         <button class="btn primary" type="submit">Continuar →</button></form>`:
-        '<div class="join-choice">O catálogo está vazio. Seu cadastro está salvo.</div><button class="btn" data-reload>Atualizar planos</button>');
+        '<div class="join-choice">Seu cadastro está salvo. Assim que os planos estiverem disponíveis, entre novamente para escolher o seu. Nenhum período de teste foi iniciado.</div><button class="btn" data-reload>Atualizar planos</button>');
     const form=app.querySelector('.join-form');
     if(!form){
       app.querySelector('[data-reload]').onclick=()=>location.reload();
@@ -80,9 +78,9 @@ export function signupScreens({app,brand,esc,icon,money,submit,api,refresh,creat
       const summary=price===0?'Acesso gratuito para todas as unidades desta conta.':
         days?`Sem cartão e sem cobrança automática. O teste começa ao confirmar e dura ${days} ${days===1?'dia':'dias'}. Depois, o acesso aos módulos requer pagamento.`:
         checkout?'Sem teste grátis. Escolha Pix ou cartão no checkout de teste. Os módulos só serão liberados após a confirmação.':
-        'Sem teste grátis. O checkout de teste ainda não foi habilitado para esta conta. Solicite a liberação ao administrador do fithook.';
+        'O pagamento online ainda não está disponível. Escolha uma opção gratuita ou com período de teste, ou fale com o suporte do fithook.';
       review.innerHTML=`<strong>${esc(p.name)} · ${cycles[cycle]} · ${money(price)} / ${period(cycle)}</strong><p>${summary}</p>`;
-      next.textContent=price===0?'Ativar plano gratuito →':days?`Iniciar ${days} ${days===1?'dia grátis':'dias grátis'} →`:'Continuar para pagamento →';
+      next.textContent=price===0?'Ativar plano gratuito →':days?`Iniciar ${days} ${days===1?'dia grátis':'dias grátis'} →`:checkout?'Continuar para pagamento →':'Pagamento indisponível';
       next.disabled=!!price&&!days&&!checkout;
     }
     form.onchange=update;update();

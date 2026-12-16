@@ -102,7 +102,7 @@ function accessMessage(){
     a.status==='expired'?'Teste grátis encerrado':a.status==='sandbox'?'Pagamento de teste confirmado':'Pagamento necessário';
   const text=trial?'Até '+when+' (Brasília). Sem cobrança automática.':
     a.blocked?(a.end?'O teste terminou em '+when+' (Brasília). ':'')+(state.subscription?
-      state.subscription.checkout?'Conclua o pagamento de teste para reativar os módulos.':'Peça ao administrador do fithook para habilitar o checkout de teste.':
+      state.subscription.checkout?'Conclua o pagamento de teste para reativar os módulos.':'Entre em contato com o suporte do fithook para regularizar o plano.':
       'Procure o titular da conta para regularizar o acesso.'):'Acesso de homologação. Nenhuma cobrança real.';
   return `<section class="access-message${a.blocked?' expired':''}">${icon('clock')}<div><strong>${plan?'Plano '+esc(plan)+' · ':''}${title}</strong><p>${text}</p></div>
     ${page==='home'&&state.subscription?'<a href="#minha-conta/planos">Ver plano</a>':''}</section>`;
@@ -840,7 +840,7 @@ function pilotPanel(p){
   if(!p)return '';
   const items=[['Contas criadas',p.started],['Planos confirmados',p.confirmed],['Primeiro acesso',p.opened],
     ['Testes grátis',p.trial],['Planos gratuitos',p.free],['Ativações no sandbox',p.sandbox]];
-  return `<section class="panel signup-pilot"><div class="panel-head"><h2>Contratação · piloto local</h2>
+  return `<section class="panel signup-pilot"><div class="panel-head"><h2>Cadastro e contratação</h2>
     <span class="sub">${p.paused?'Contratações pausadas':'Cadastros abertos'}</span></div>
     <dl>${items.map(([label,value])=>`<div><dt>${label}</dt><dd>${Number(value)}</dd></div>`).join('')}</dl>
     <p>Contas com fatura de teste em aberto <strong>${Number(p.pending)}</strong></p>
@@ -1272,7 +1272,7 @@ document.addEventListener('click',async e=>{
   const [action,arg]=(b.dataset.action||'').split(':');
   if(!action)return;
   try{
-    if(action==='signup'&&!state&&!token&&!new URLSearchParams(location.search).has('equipe')&&['localhost','127.0.0.1'].includes(location.hostname)){
+    if(action==='signup'&&!state&&!token&&!new URLSearchParams(location.search).has('equipe')){
       if(dialog.open)dialog.close();
       const cycle=b.closest('article')?.querySelector('[data-cycle][aria-pressed=true]')?.dataset.cycle;
       const hash=b.dataset.offer&&cycle?'#cadastro/'+b.dataset.offer+'/'+cycle:'#cadastro';

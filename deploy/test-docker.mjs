@@ -24,6 +24,7 @@ try{
   docker(['exec',front,'nginx','-t']);
   docker(['exec','-i',back,'node','--input-type=module','-'],{stdio:['pipe','inherit','inherit'],input:`
     import {request} from 'node:http';
+    import {DatabaseSync} from 'node:sqlite';
     import assert from 'node:assert/strict';
     import {setTimeout as sleep} from 'node:timers/promises';
     const host='fithook.com.br';
@@ -51,7 +52,7 @@ try{
       await sleep(500);
     }
     const plans=await check('/api/public/plans',200);
-    assert.deepEqual(JSON.parse(plans.data),{plans:[]});
+    assert.deepEqual(JSON.parse(plans.data),{plans:[],onboarding:true});
     await check('/api/state',401);
     const user={name:'Teste de deploy',email:'deploy@example.test',password:'somente-teste-123',unitName:'Quadra'};
     await check('/api/auth/signup',403,user,{Origin:'https://outro.example'});
@@ -62,6 +63,32 @@ try{
     const headers={Cookie:cookie.split(';')[0]};
     const state=await check('/api/state',200,null,headers);
     assert.equal(JSON.parse(state.data).unit.name,'Quadra');
+    assert.deepEqual(JSON.parse(state.data).subscription.onboarding.offers,[]);
+    const db=new DatabaseSync('/data/pista.sqlite');
+    try{
+      db.exec("INSERT INTO platform_plans(name,monthly_cents,annual_cents,trial_days) VALUES('Plano Docker',1990,19980,9); INSERT INTO platform_plan_modules(plan,module) SELECT id,'link' FROM platform_plans");
+    }finally{db.close();}
+    const [plan]=JSON.parse((await check('/api/public/plans',200)).data).plans;
+    const choice={offer:plan.id,revision:plan.revision,cycle:'annual',accepted:true};
+    await check('/api/signup-confirm',200,choice,headers);
+    await check('/api/signup-confirm',409,choice,headers);
+    const read=async()=>JSON.parse((await check('/api/state',200,null,headers)).data);
+    const start=await read();
+    assert.equal(start.subscription.assignment.price_cents,19980);
+    assert.equal(start.entitlement.end-start.entitlement.started,9*86400000);
+    assert.equal(start.subscription.checkout,false);
+    const defer=provider=>check('/api/signup-connection',200,{signupUnit:start.unit.id,provider,action:'later'},headers);
+    assert.equal(start.subscription.setup.provider,'TotalPass');
+    await defer('TotalPass');
+    const again=await check('/api/auth/login',200,user);
+    headers.Cookie=again.headers['set-cookie'][0].split(';')[0];
+    assert.equal((await read()).subscription.setup.provider,'Wellhub');
+    await defer('Wellhub');
+    const home=await read();
+    assert.equal(home.subscription.setup.provider,null);
+    assert.equal(home.entitlement.end,start.entitlement.end);
+    assert.equal(home.subscription.homeGuide,true);
+    console.log('OK: cadastro, plano anual, teste de nove dias, TotalPass, retomada no Wellhub e painel.');
     await check('/api/state?unit=999999',403,null,headers);
     const hook=await check('/hooks/payments/sandbox',403,{});
     assert.match(hook.headers['content-type'],/application.json/);

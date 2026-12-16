@@ -41,15 +41,20 @@ test('piloto HTTPS permite login e convites e compartilha o roteiro entre os per
   }
   assert.equal((await call('/')).status,200);
   assert.equal((await call('/landing.js')).status,200);
-  assert.deepEqual((await call('/api/public/plans')).data,{plans:[]});
+  assert.deepEqual((await call('/api/public/plans')).data,{plans:[],onboarding:true});
   assert.equal((await call('/api/state')).status,401);
   const credentials={email:'prof@example.test',password:'ficticia-prof-123'};
   const owner=await call('/api/auth/signup',{...credentials,name:'Professora',unitName:'JV piloto'});
   assert.equal(owner.status,200);assert.match(owner.cookie,/; Secure(?:;|$)/);
+  const before=(await call('/api/state',null,owner.cookie.split(';')[0])).data;
+  assert.deepEqual(before.subscription.onboarding.offers,[]);
+  assert.equal(before.entitlement,null);
+  assert.deepEqual(before.modules,[]);
   assignTestPlan(dir,credentials.email);
   const login=await call('/api/auth/login',credentials),session=login.cookie.split(';')[0];
   assert.equal(login.status,200);assert.match(login.cookie,/HttpOnly/);
   const state=(await call('/api/state',null,session)).data;
+  assert.equal(state.subscription.onboarding,null);
   const studentPath='/api/invite?token='+state.unit.invite;
   assert.equal((await call(studentPath)).data.name,'JV piloto');
   assert.equal((await call(studentPath,{provider:'Particular',name:'Aluno fictício',whatsapp:'11988880005'})).status,200);
@@ -57,6 +62,7 @@ test('piloto HTTPS permite login e convites e compartilha o roteiro entre os per
   const desk=await call('/api/auth/signup',{name:'Recepção',email:'desk@example.test',password:credentials.password,code:invite.data.code});
   const deskCookie=desk.cookie.split(';')[0];
   assert.equal((await call('/api/state',null,deskCookie)).data.role,'desk');
+  assert.equal((await call('/api/state',null,deskCookie)).data.subscription,null);
   const path='/api/pilot-shift',initial=(await call(path,null,session)).data;
   assert.deepEqual(initial.observations,[]);
   const observation={day:initial.day,task:'arrivals',result:'assisted',note:'Precisou localizar a ficha.',revision:0};

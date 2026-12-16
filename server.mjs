@@ -62,7 +62,8 @@ function field(value, max = 80) {
 const shared = {db,one,query,run,field,reject,transaction,createUnit};
 const platformPlans=setupPlatformPlans(shared);
 const modules=setupModules(shared,customer=>onboarding.access(customer)?.blocked);
-const onboarding=setupOnboarding(shared,platformPlans,modules,!publicOrigin&&process.env.NODE_ENV!=='production');
+const localPilot=!publicOrigin&&process.env.NODE_ENV!=='production';
+const onboarding=setupOnboarding(shared,platformPlans,modules,localPilot);
 const billing=setupBilling({...shared,onboarding});
 const ledger=setupLedger(shared,billing.statementPage);
 const history=setupHistory(shared);
@@ -155,6 +156,7 @@ function state(unit, units, account, role) {
   const entitlement=onboarding.access(customer);
   const has=key=>modules.available(catalog,key);
   const canManage=customer!==null && account?.id===customer && !!account.customer;
+  const progress=canManage?onboarding.progress(customer):null;
   const connections=unitConnections(unit,role);
   const visits = entitlement?.blocked?[]:query(`SELECT v.*,e.outcome,e.expires,e.environment,s.id AS student_id,s.status AS student_status,s.name,r.at AS reversed_at,r.reason AS reversal_reason FROM visits v
     LEFT JOIN operator_events e ON e.visit=v.id
@@ -175,7 +177,8 @@ function state(unit, units, account, role) {
   }
   return {unit:{...unit,enrollment:has('users')?unit.enrollment:0},units,account,role,entitlement,
     modules:catalog.filter(m=>has(m.key) && (m.key!=='repasses'||role==='admin')).map(({key,name,icon})=>({key,name,icon})),
-    subscription:canManage?{assignment:platformPlans.assigned(customer),onboarding:onboarding.progress(customer),checkout:billing.enabled(customer),billingRevision:billing.revision(customer),
+    subscription:canManage?{assignment:platformPlans.assigned(customer),onboarding:progress,
+      checkout:billing.enabled(customer)&&(localPilot||(!progress&&!entitlement)||billing.hasOrder(customer)),billingRevision:billing.revision(customer),
       setup:has('link')?onboarding.connections(customer,unit.id):null,
       homeGuide:entitlement&&!entitlement.blocked?onboarding.homeGuide(customer,unit.id):null,
       firstHomePending:entitlement&&!entitlement.blocked&&onboarding.needsFirstHome(customer)||undefined,
@@ -266,7 +269,7 @@ async function handle(req,res) {
       return json(200,{name:unit.name,enrollment:!!unit.enrollment});
     }
     if(!post && url.pathname==='/api/public/plans'){
-      return json(200,{plans:onboarding.catalog(),onboarding:onboarding.enabled||undefined,paused:pauseSignups||undefined});
+      return json(200,{plans:onboarding.catalog(),onboarding:true,paused:pauseSignups||undefined});
     }
     const account=accounts.accountFor(req);
     if (publicOrigin && !account) reject(401,'Entre para acessar o painel da sua unidade.');
@@ -306,7 +309,7 @@ async function handle(req,res) {
       }
       if(post)return json(200,{id:platformPlans.save(planRoute[1]?Number(planRoute[1]):null,body)});
       if(!planRoute[1])return json(200,{plans:platformPlans.list(),modules:modules.list(),
-        pilot:onboarding.enabled&&url.searchParams.get('pilot')==='1'?{...onboarding.pilotSummary(),paused:pauseSignups}:undefined});
+        pilot:url.searchParams.get('pilot')==='1'?{...onboarding.pilotSummary(),paused:pauseSignups}:undefined});
       reject(404,'Endereço inexistente.');
     }
     if(!post && url.pathname==='/api/admin/modules'){

@@ -1,6 +1,6 @@
 # Da landing page ao primeiro acesso no fithook
 
-Plano de implantação · 16 de dezembro de 2026 · Etapa 6 em piloto local
+Plano de implantação · 16 de dezembro de 2026 · Etapa 6 · cadastro em produção e homologação de pagamentos
 
 **Entrega local v22.** Em **Superadmin → Configurações → Geral**, o resumo do piloto conta a contratação a partir da criação da conta pelo novo cadastro. A confirmação do plano inclui a escolha que encaminha ao checkout. O primeiro acesso só é registrado quando o titular abre **Hoje**, uma vez por conta, inclusive com várias abas ou unidades. O resumo separa testes grátis, planos gratuitos e ativações iniciais em sandbox. Uma conta que começa em teste e paga depois continua na modalidade de entrada original.
 
@@ -20,7 +20,7 @@ No vencimento, o servidor restringe os recursos operacionais e mantém a área d
 
 **Entrega local v18.** A [landing page](http://127.0.0.1:4174/) abre o cadastro com a escolha opcional de plano e período. A primeira unidade recebe o nome do negócio como sugestão. Após criar a conta, guardar o código de recuperação e continuar, a tela de planos exibe os preços e os módulos do superadmin. Sair antes de salvar retoma a etapa 2 no próximo acesso. A escolha da landing page fica preservada. A seleção feita na etapa 2 é gravada ao confirmar.
 
-**Histórico da v18.** Salvar a preferência abria o painel com a conta sem plano ativo. Em produção, o cadastro anterior permanece ativo.
+**Histórico da v18.** Salvar a preferência abria o painel com a conta sem plano ativo. Naquela versão, a produção mantinha o cadastro anterior.
 
 **Landing page → Cadastro → Plano e contratação → TotalPass → Wellhub → Dashboard (Hoje)**
 
@@ -105,6 +105,6 @@ Usar uma tela por vez, indicador de progresso, um botão principal e ações sec
 
 **Ensaio de banco.** Executar `npm run ensaio:contratacao -- <backup.sqlite>` sobre uma cópia de confiança. O comando restaura em pasta temporária, migra duas vezes, cria outro backup e restaura novamente. Compara conteúdo sem imprimir dados de clientes. Os ensaios v20 → v21 e v21 → v22 passaram, com 59 tabelas verificadas em cada restauração.
 
-**Pausa operacional.** Definir `FITHOOK_PAUSE_SIGNUPS=1` no servidor e reiniciar. A API impede novas contas de titulares, confirmações de plano e pedidos de novas contas. Convites de equipe, consultas, regularização de assinaturas existentes e notificações continuam disponíveis. Remover a variável e reiniciar para reabrir. O piloto segue aberto por padrão apenas no ambiente local. Essa variável não habilita o novo fluxo em produção.
+**Pausa operacional.** Definir `FITHOOK_PAUSE_SIGNUPS=1` no servidor e reiniciar. A API impede novas contas de titulares, confirmações de plano e pedidos de novas contas. Convites de equipe, consultas, regularização de assinaturas existentes e notificações continuam disponíveis. Remover a variável e reiniciar para reabrir. O cadastro em etapas fica aberto por padrão nos dois ambientes. Sem ofertas, a nova conta aguarda na escolha de plano. O teste só começa ao confirmar uma oferta válida.
 
-**Próxima entrega** — Homologar o [checkout em sandbox](memoria-pagamentos.md) com conta piloto e webhook HTTPS acessível externamente. Testar QR, confirmação, recusa, reenvio e expiração com o formato real de data. Em seguida, conferir os eventos reais de TotalPass e Wellhub. A versão local não está publicada.
+**Próxima entrega** — Homologar o [checkout em sandbox](memoria-pagamentos.md) com conta piloto e webhook HTTPS acessível externamente. Testar QR, confirmação, recusa, reenvio e expiração com o formato real de data. Em seguida, conferir os eventos reais de TotalPass e Wellhub.

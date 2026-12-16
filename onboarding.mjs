@@ -41,7 +41,7 @@ function cycleEnd(due,cycle){
   return new Date(Date.UTC(y,next,Math.min(last,d))).toISOString().slice(0,10);
 }
 
-export function setupOnboarding({one,run,transaction,reject},plans,modules,enabled,now=Date.now){
+export function setupOnboarding({one,run,transaction,reject},plans,modules,localPilot,now=Date.now){
   function catalog(){
     const active=new Map(modules.list().filter(m=>m.enabled).map(m=>[m.key,m.name]));
     return plans.list().map(({public_id:id,name,monthly_cents,annual_cents,trial_days,modules:keys})=>{
@@ -52,7 +52,11 @@ export function setupOnboarding({one,run,transaction,reject},plans,modules,enabl
   }
   // Called inside the signup transaction. The preference never grants access.
   function start(customer,choice){
-    if(!enabled||choice===undefined)return;
+    // Older clients may submit just the profile. Public signups must still choose a plan.
+    if(choice===undefined){
+      if(localPilot)return;
+      choice={};
+    }
     if(!choice||typeof choice!=='object'||Array.isArray(choice))reject(400,'Confira o plano selecionado.');
     const {offer=null,cycle=null,revision=null}=choice;
     if(offer===null?(cycle!==null||revision!==null):
@@ -61,7 +65,6 @@ export function setupOnboarding({one,run,transaction,reject},plans,modules,enabl
     run('INSERT INTO signup_preferences(customer,offer,cycle,revision) VALUES(?,?,?,?)',customer,offer,cycle,revision);
   }
   function progress(customer){
-    if(!enabled)return null;
     const saved=one(`SELECT offer,cycle,revision,saved_at,checkout_at FROM signup_preferences
       WHERE customer=? AND NOT EXISTS(SELECT 1 FROM customer_plan_assignments WHERE customer=?)`,customer,customer);
     if(!saved)return null;
@@ -93,7 +96,6 @@ export function setupOnboarding({one,run,transaction,reject},plans,modules,enabl
     }
   }
   function connections(customer,unit){
-    if(!enabled)return null;
     const row=one(`SELECT totalpass,wellhub FROM signup_connections s JOIN unit_registrations r USING(unit)
       WHERE r.account=? AND s.unit=?`,customer,unit);
     if(!row)return null;
@@ -104,13 +106,12 @@ export function setupOnboarding({one,run,transaction,reject},plans,modules,enabl
       reject(409,'A etapa de configuração mudou. Atualize a página.');
   }
   function homeGuide(customer,unit){
-    if(!enabled)return null;
     const row=one(`SELECT d.dismissed_at FROM unit_registrations r JOIN signup_terms s ON s.customer=r.account
       LEFT JOIN signup_home_dismissals d ON d.unit=r.unit WHERE r.unit=? AND r.account=?`,unit,customer);
     return row?row.dismissed_at===null:null;
   }
   function needsFirstHome(customer){
-    return enabled&&!!one('SELECT 1 FROM signup_terms WHERE customer=? AND first_home_at IS NULL',customer);
+    return !!one('SELECT 1 FROM signup_terms WHERE customer=? AND first_home_at IS NULL',customer);
   }
   function recordHome(customer,unit){
     const entitlement=access(customer);
@@ -120,7 +121,6 @@ export function setupOnboarding({one,run,transaction,reject},plans,modules,enabl
     run('UPDATE signup_terms SET first_home_at=? WHERE customer=? AND first_home_at IS NULL',now(),customer);
   }
   function pilotSummary(){
-    if(!enabled)return;
     const totals=one(`SELECT count(*) AS started,
       count(*) FILTER(WHERE t.customer IS NOT NULL OR p.checkout_at IS NOT NULL) AS confirmed,
       count(t.first_home_at) AS opened,
@@ -168,7 +168,7 @@ export function setupOnboarding({one,run,transaction,reject},plans,modules,enabl
       if(body.accepted!==true)reject(400,'Confirme a escolha do plano.');
       const cents=offer[cycle+'_cents'],days=cents===0?0:offer.trial_days;
       const checkout=cents>0&&!days,time=now();
-      if(checkout&&!checkoutEnabled)reject(403,'O pagamento de teste ainda não está disponível para esta conta.');
+      if(checkout&&(!localPilot||!checkoutEnabled))reject(403,'O pagamento online ainda não está disponível para este plano.');
       run('UPDATE signup_preferences SET offer=?,cycle=?,revision=?,saved_at=?,checkout_at=? WHERE customer=?',
         offer.id,cycle,offer.revision,time,checkout?Math.max(time,(current.checkout_at??0)+1):null,customer);
       const plan=one('SELECT id FROM platform_plans WHERE public_id=?',offer.id).id;
@@ -186,7 +186,7 @@ export function setupOnboarding({one,run,transaction,reject},plans,modules,enabl
     if(!term.price_cents)return {...base,status:'free'};
     if(term.trial_ends>time)return {...base,status:'trial',remaining:Math.ceil((term.trial_ends-time)/day)};
     // Only verified invoices belonging to a local onboarding order can unlock the pilot.
-    const invoice=enabled&&one(`SELECT i.due FROM signup_orders s JOIN billing_orders o ON o.id=s.order_id
+    const invoice=localPilot&&one(`SELECT i.due FROM signup_orders s JOIN billing_orders o ON o.id=s.order_id
       JOIN billing_invoices i ON i.order_id=o.id JOIN platform_plans p ON p.id=o.plan AND p.public_id=s.offer
       WHERE o.owner=? AND o.plan=? AND o.cycle=? AND o.cents=? AND i.cents=o.cents
         AND i.status IN ('CONFIRMED','RECEIVED','RECEIVED_IN_CASH') AND i.due<=?
@@ -195,15 +195,14 @@ export function setupOnboarding({one,run,transaction,reject},plans,modules,enabl
     return {...base,status:term.trial_ends?'expired':'unpaid',blocked:true};
   }
   function checkoutChoice(customer){
-    if(!enabled)return null;
     const current=progress(customer);
     if(current){
-      if(!current.checkout_at)return {pending:true};
+      if(!localPilot||!current.checkout_at)return {pending:true};
       return {offer:current.offer,cycle:current.cycle,revision:current.revision};
     }
     const term=access(customer);
     if(!term)return null;
-    if(!term.blocked)return {pending:true};
+    if(!localPilot||!term.blocked)return {pending:true};
     return one(`SELECT p.public_id AS offer,a.cycle,a.price_cents AS locked FROM customer_plan_assignments a
       JOIN platform_plans p ON p.id=a.plan WHERE a.customer=?`,customer);
   }
@@ -218,7 +217,7 @@ export function setupOnboarding({one,run,transaction,reject},plans,modules,enabl
     run('INSERT INTO signup_orders VALUES(?,?,?)',id,choice.offer,offer.revision);
   }
   function verifiedInvoice(order){
-    if(!enabled)return;
+    if(!localPilot)return;
     const match=one(`SELECT s.* FROM signup_orders s JOIN billing_orders o ON o.id=s.order_id
       JOIN platform_plans p ON p.id=o.plan AND p.public_id=s.offer
       JOIN billing_invoices i ON i.order_id=o.id AND i.cents=o.cents
@@ -229,5 +228,5 @@ export function setupOnboarding({one,run,transaction,reject},plans,modules,enabl
     if(choice?.offer!==match.offer||choice.revision!==match.revision||choice.cycle!==order.cycle)return;
     activate(order.owner,order.plan,order.cycle,order.cents,0,now());
   }
-  return {enabled,catalog,start,progress,save,confirm,access,checkoutChoice,bindOrder,verifiedInvoice,connections,requireStep,advance,homeGuide,setHomeGuide,needsFirstHome,recordHome,pilotSummary};
+  return {catalog,start,progress,save,confirm,access,checkoutChoice,bindOrder,verifiedInvoice,connections,requireStep,advance,homeGuide,setHomeGuide,needsFirstHome,recordHome,pilotSummary};
 }

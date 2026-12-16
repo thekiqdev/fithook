@@ -35,6 +35,20 @@ function pilot(t,days,price=1990,time=Date.now()){
   return {...store,plans,modules,onboarding,choice,spec,id,advance:n=>{time+=n;}};
 }
 
+test('cadastro público permite teste e plano gratuito sem liberar o sandbox como pagamento',t=>{
+  const ctx=pilot(t,0);
+  const {choice,plans,id,spec,modules,one}=ctx;
+  const publicFlow=setupOnboarding(ctx,plans,modules,false);
+  assert.throws(()=>publicFlow.confirm(1,choice(),true),{status:403});
+  assert.equal(plans.assigned(1),null);
+  assert.deepEqual(publicFlow.checkoutChoice(1),{pending:true});
+  plans.save(id,{...spec,monthly_cents:0});
+  publicFlow.confirm(1,choice(),false);
+  assert.equal(publicFlow.access(1).status,'free');
+  assert.equal(publicFlow.connections(1,1).provider,'TotalPass');
+  assert.equal(one('SELECT count(*) n FROM billing_orders').n,0);
+});
+
 test('piloto separa a criação, as escolhas de conexão e a primeira abertura de Hoje',t=>{
   const {onboarding:o,choice,one,advance}=pilot(t,7);
   assert.equal(o.pilotSummary().started,1);
