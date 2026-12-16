@@ -41,6 +41,9 @@ test('piloto HTTPS permite login e convites e compartilha o roteiro entre os per
   }
   assert.equal((await call('/')).status,200);
   assert.equal((await call('/landing.js')).status,200);
+  for(const icon of ['/favicon.svg','/favicon.ico','/apple-touch-icon.png']){
+    assert.equal((await call(icon)).status,200);
+  }
   assert.deepEqual((await call('/api/public/plans')).data,{plans:[],onboarding:true});
   assert.equal((await call('/api/state')).status,401);
   const credentials={email:'prof@example.test',password:'ficticia-prof-123'};

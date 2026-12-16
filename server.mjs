@@ -199,6 +199,9 @@ async function readBody(req,limit) {
   reject(400,'Dados inválidos.');
 }
 const files = {
+  '/favicon.ico':['favicon.ico','image/x-icon'],
+  '/favicon.svg':['favicon.svg','image/svg+xml'],
+  '/apple-touch-icon.png':['apple-touch-icon.png','image/png'],
   '/onboarding.js':['onboarding.js','text/javascript'],
   '/first-access.js':['first-access.js','text/javascript'],
   '/history.js':['history.js','text/javascript'],
