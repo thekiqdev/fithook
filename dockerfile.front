@@ -1,4 +1,8 @@
 FROM nginx:stable-alpine
+ENV FITHOOK_PUBLIC_HOST=fithook.com.br NGINX_ENVSUBST_FILTER=^FITHOOK_
+COPY deploy/15-fithook.sh /docker-entrypoint.d/15-fithook.sh
+RUN sed -i 's/\r$//' /docker-entrypoint.d/15-fithook.sh && chmod 755 /docker-entrypoint.d/15-fithook.sh
 COPY public/ /usr/share/nginx/html/
 COPY deploy/nginx.conf.template /etc/nginx/templates/default.conf.template
 EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 CMD wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1

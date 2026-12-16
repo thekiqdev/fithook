@@ -1,5 +1,5 @@
 const features = {
-  calendar:'Agenda', users:'Alunos', plans:'Planos de aula', ranking:'Ranking', link:'Integrações'
+  calendar:'Agenda', users:'Alunos', plans:'Planos de aula', ranking:'Ranking', link:'Integrações', repasses:'Repasses'
 };
 const icons = [...Object.keys(features),'directory','pulse','clock','pin','check'];
 
@@ -20,12 +20,13 @@ export function migrateModules({db,run}) {
   );
   ALTER TABLE platform_plans ADD COLUMN is_base INTEGER NOT NULL DEFAULT 0;
   CREATE UNIQUE INDEX only_base_plan ON platform_plans(is_base) WHERE is_base=1;`);
-  for(const [key,name] of Object.entries(features))
-    run('INSERT INTO platform_modules(key,name,icon) VALUES(?,?,?)',key,name,key);
+  for(const [key,name] of Object.entries(features)){
+    if(key!=='repasses')run('INSERT INTO platform_modules(key,name,icon) VALUES(?,?,?)',key,name,key);
+  }
   db.exec('INSERT INTO platform_plan_modules SELECT p.id,m.key FROM platform_plans p CROSS JOIN platform_modules m');
 }
 
-export function setupModules({one,run,query,field,reject,transaction}) {
+export function setupModules({one,run,query,field,reject,transaction},blocked=()=>false) {
   const list=()=>query('SELECT * FROM platform_modules ORDER BY name COLLATE NOCASE,key');
   const owner=unit=>one('SELECT account FROM unit_registrations WHERE unit=?',unit)?.account??null;
   function setEnabled(key,enabled){
@@ -40,8 +41,10 @@ export function setupModules({one,run,query,field,reject,transaction}) {
     run('UPDATE platform_modules SET name=?,icon=?,price_cents=?,enabled=COALESCE(?,enabled) WHERE key=?',name,body.icon,body.price_cents,body.enabled===undefined?null:Number(body.enabled),key);
   }
   function forCustomer(customer){
+    if(blocked(customer))return [];
     return query(`SELECT m.*, x.price_cents AS extra_cents,
-        CASE WHEN ? IS NULL OR (a.plan IS NULL AND c.legacy_module_access=1) OR pm.module IS NOT NULL THEN 1 ELSE 0 END AS included
+        CASE WHEN ((? IS NULL OR (a.plan IS NULL AND c.legacy_module_access=1)) AND m.key!='repasses')
+          OR pm.module IS NOT NULL THEN 1 ELSE 0 END AS included
       FROM platform_modules m LEFT JOIN customer_accounts c ON c.owner=?
       LEFT JOIN customer_plan_assignments a ON a.customer=c.owner
       LEFT JOIN platform_plan_modules pm ON pm.plan=a.plan AND pm.module=m.key
@@ -56,6 +59,7 @@ export function setupModules({one,run,query,field,reject,transaction}) {
   }
   function changeExtra(customer,body){
     return transaction(()=>{
+      if(blocked(customer))reject(403,'Regularize o plano antes de alterar módulos.');
       const m=forCustomer(customer).find(item=>item.key===body.module);
       if(!m)reject(404,'Módulo inexistente.');
       if(body.action==='cancel'){

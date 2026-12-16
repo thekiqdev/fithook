@@ -1,6 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { httpsRequest } from './integrations.mjs';
-import { gymSettings } from './integration-settings.mjs';
+import { gymSettings, operatorEnvironment } from './integration-settings.mjs';
 
 const total = 'https://booking-api.totalpass.com';
 const failure = (status,message) => Object.assign(new Error(message),{status});
@@ -11,6 +11,18 @@ const wellEvents = new Map([
   ['booking-requested','requested'], ['booking-canceled','cancelled'],
   ['booking-late-canceled','late_cancelled'], ['booking-late-cancelled','late_cancelled']
 ]);
+
+export function createBookingLinks(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS booking_visits (
+    unit INTEGER NOT NULL, provider TEXT NOT NULL, reference TEXT NOT NULL,
+    visit INTEGER NOT NULL UNIQUE REFERENCES visits(id), linked_by INTEGER NOT NULL REFERENCES accounts(id),
+    linked_at INTEGER NOT NULL, PRIMARY KEY(unit,provider,reference),
+    FOREIGN KEY(unit,provider,reference) REFERENCES bookings(unit,provider,reference)
+  )`);
+  const columns=db.prepare('PRAGMA table_info(bookings)').all();
+  if(columns.length && !columns.some(c=>c.name==='environment'))
+    db.exec('ALTER TABLE bookings ADD COLUMN environment TEXT');
+}
 
 export function createBookingTables(db) {
   db.exec(`
@@ -31,6 +43,7 @@ export function createBookingTables(db) {
       FOREIGN KEY(unit,provider,reference) REFERENCES bookings(unit,provider,reference)
     );
   `);
+  createBookingLinks(db);
 }
 
 export function setupBookings({one,query,run,transaction,requireModule}, env=process.env, request=httpsRequest) {
@@ -38,6 +51,7 @@ export function setupBookings({one,query,run,transaction,requireModule}, env=pro
   const secret=env.PISTA_WEBHOOK_SECRET?.trim() || '';
   const partner=env.PISTA_TOTALPASS_PARTNER_KEY?.trim();
   const gyms=gymSettings({one,run},env);
+  const environment=operatorEnvironment(env);
   const production=env.PISTA_WELLHUB_ENV==='production';
   const wellApi=production?'https://api.partners.gympass.com':'https://apitesting.partners.gympass.com';
   const wellKey=env.FITHOOK_WELLHUB_BOOKING_SIGNING_KEY || env.PISTA_WELLHUB_SIGNING_KEY;
@@ -50,7 +64,7 @@ export function setupBookings({one,query,run,transaction,requireModule}, env=pro
     return ['TotalPass','Wellhub'].map(provider=>{
       const tp=provider==='TotalPass', row=binding(unit,provider);
       const configured=Boolean(origin && (tp?partner && secret.length>=32:wellKey && wellToken && numberId(gyms.get(unit))));
-      return {provider,configured,ready:configured && Boolean(row?.ready) && (tp || row.identity===wellIdentity(gyms.get(unit))),
+      return {provider,configured,environment:environment(unit,provider),ready:configured && Boolean(row?.ready) && (tp || row.identity===wellIdentity(gyms.get(unit))),
         ...(admin?{bound:!!row && !row.identity.startsWith('unlinked:')} : {}),
         ...(tp?{}:{sandbox:!production,...(admin && origin?{webhook:origin+'/hooks/bookings/wellhub'}:{})})};
     });
@@ -82,18 +96,21 @@ export function setupBookings({one,query,run,transaction,requireModule}, env=pro
 
   function save(unit,provider,{id,person,title,starts,status,updated},initial=false) {
     if (!id || !status) throw failure(400,'Reserva sem identificador ou situação.');
-    const old=one('SELECT status,updated FROM bookings WHERE unit=? AND provider=? AND reference=?',unit,provider,id);
+    const old=one('SELECT status,updated,environment FROM bookings WHERE unit=? AND provider=? AND reference=?',unit,provider,id);
+    const mode=environment(unit,provider);
+    if(old?.environment && old.environment!==mode)throw failure(409,'Reserva registrada em outro ambiente.');
     if (initial && old) return;
     // A delayed initial request cannot reopen a canceled booking. A new reservation has a new ID.
     const terminal=['cancelled','late_cancelled','rejected','expired'];
     const keep=old && (old.updated>updated || (terminal.includes(old.status) && !terminal.includes(status)) ||
       (provider==='Wellhub' && status==='requested' && old.status!=='requested'));
-    run(` INSERT INTO bookings(unit,provider,reference,person,class_name,starts,status,updated)
-          VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(unit,provider,reference) DO UPDATE SET
+    run(` INSERT INTO bookings(unit,provider,reference,person,class_name,starts,status,updated,environment)
+          VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(unit,provider,reference) DO UPDATE SET
+          environment=COALESCE(bookings.environment,excluded.environment),
           person=COALESCE(NULLIF(excluded.person,''),bookings.person),
           class_name=COALESCE(NULLIF(excluded.class_name,''),bookings.class_name),
           starts=COALESCE(excluded.starts,bookings.starts),status=excluded.status,updated=excluded.updated `,
-      unit,provider,id,person,title,Number.isFinite(starts)?starts:null,keep?old.status:status,keep?old.updated:updated);
+      unit,provider,id,person,title,Number.isFinite(starts)?starts:null,keep?old.status:status,keep?old.updated:updated,mode);
   }
 
   function totalStatus(value) {
@@ -225,10 +242,36 @@ export function setupBookings({one,query,run,transaction,requireModule}, env=pro
     } finally { fetchingDetails=false; }
   }
 
+  function linkVisit(unit,actor,{provider,reference,visit,previous,updated}) {
+    if(!['Wellhub','TotalPass'].includes(provider) || !clean(reference) ||
+      !Number.isSafeInteger(updated) || !Number.isSafeInteger(visit) || visit<0 || !Number.isSafeInteger(previous))
+      throw failure(400,'Confira a reserva e o check-in.');
+    transaction(()=>{
+      const booking=one('SELECT starts,status,updated,environment FROM bookings WHERE unit=? AND provider=? AND reference=?',unit,provider,reference);
+      if(!booking)throw failure(404,'Reserva não encontrada nesta unidade.');
+      const current=one('SELECT visit FROM booking_visits WHERE unit=? AND provider=? AND reference=?',unit,provider,reference);
+      if(booking.updated!==updated || (current?.visit??0)!==previous)throw failure(409,'A reserva mudou. Atualize a agenda.');
+      if(!visit && current){
+        run('DELETE FROM booking_visits WHERE unit=? AND provider=? AND reference=?',unit,provider,reference);
+        return;
+      }
+      if(current || !booking.starts || !['active','confirmed','requested','pending'].includes(booking.status))
+        throw failure(409,'Reserva indisponível para vínculo.');
+      const row=one(`SELECT v.at FROM visits v JOIN operator_events e ON e.visit=v.id
+        JOIN student_links k ON k.unit=v.unit AND k.provider=v.provider AND k.member=v.member
+        WHERE v.id=? AND v.unit=? AND v.provider=? AND v.confirmed=1 AND v.former_student IS NULL
+          AND e.outcome='confirmed' AND e.environment=?
+          AND NOT EXISTS(SELECT 1 FROM booking_visits l WHERE l.visit=v.id)`,visit,unit,provider,booking.environment);
+      const day=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo'});
+      if(!row || day.format(row.at)!==day.format(booking.starts))throw failure(409,'Escolha um check-in confirmado da mesma unidade, operadora, ambiente e dia.');
+      run('INSERT INTO booking_visits VALUES(?,?,?,?,?,?)',unit,provider,reference,visit,actor,Date.now());
+    });
+  }
   function list(unit,from,to) {
-    return query(` SELECT provider,reference,person,class_name,starts,status,updated FROM bookings
+    return query(` SELECT provider,reference,person,class_name,starts,status,updated,environment,visit
+      FROM bookings LEFT JOIN booking_visits USING(unit,provider,reference)
       WHERE unit=? AND ((starts>=? AND starts<?) OR starts IS NULL) ORDER BY starts IS NULL,starts,person `,unit,from,to);
   }
   return {connect:(unit,provider,key)=>change(unit,provider,key,connect),
-    disconnect:(unit,provider,key)=>change(unit,provider,key,disconnect),receive,sources,list,fetchDetails};
+    disconnect:(unit,provider,key)=>change(unit,provider,key,disconnect),receive,sources,list,linkVisit,fetchDetails};
 }

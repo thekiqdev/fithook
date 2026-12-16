@@ -1,16 +1,44 @@
 server {
-    listen 8080;
+    listen 8080 default_server;
     server_name _;
+    access_log off;
+    location = /healthz { return 200 "ok\n"; }
+    location / { return 421; }
+}
+
+server {
+    listen 8080;
+    server_name www.${FITHOOK_PUBLIC_HOST};
+    access_log off;
+    return 308 https://${FITHOOK_PUBLIC_HOST}$request_uri;
+}
+
+server {
+    listen 8080;
+    server_name ${FITHOOK_PUBLIC_HOST};
     root /usr/share/nginx/html;
     index index.html;
+    # URLs de convites e webhooks podem conter identificadores privados.
+    access_log off;
+    server_tokens off;
+    add_header Cache-Control "no-cache" always;
     add_header Referrer-Policy no-referrer always;
     add_header X-Content-Type-Options nosniff always;
 
+    location = /healthz { return 200 "ok\n"; }
+
     location ~ ^/(api|hooks)/ {
-        proxy_pass http://${FITHOOK_BACKEND};
+        # DNS da rede Docker. Reconsulta o serviço após um novo deploy.
+        resolver 127.0.0.11 valid=15s ipv6=off;
+        resolver_timeout 5s;
+        set $fithook_upstream "${FITHOOK_BACKEND}";
+        proxy_pass http://$fithook_upstream;
         proxy_http_version 1.1;
-        proxy_set_header Host $http_host;
+        proxy_set_header Host ${FITHOOK_PUBLIC_HOST};
+        proxy_set_header X-Forwarded-Host ${FITHOOK_PUBLIC_HOST};
+        proxy_set_header X-Forwarded-Proto https;
         proxy_set_header Connection "";
+        proxy_hide_header Referrer-Policy;
         proxy_connect_timeout 10s;
         proxy_send_timeout 60s;
         proxy_read_timeout 60s;

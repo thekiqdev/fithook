@@ -1,4 +1,7 @@
+import {showHistory} from './history.js';
 import {showLanding} from './landing.js';
+import {signupScreens} from './onboarding.js';
+import {firstAccess,realVisit} from './first-access.js';
 import {showForecast} from './forecast.js';
 import {showClosing} from './closing.js';
 import {showInvoices} from './invoices.js';
@@ -8,6 +11,7 @@ const $ = selector => document.querySelector(selector);
 const app = $('#app'), dialog = $('#dialog'), formContent = $('#form-content');
 const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const paths = {
+  repasses:'<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 10h18M7 15h4"/>',
   settings:'<path d="M3 7h7m4 0h7M3 17h11m4 0h3"/><circle cx="12" cy="7" r="2"/><circle cx="16" cy="17" r="2"/>',
   layers:'<path d="m12 3 9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5"/>',
   edit:'<path d="m15 5 4 4M4 20l4-1L20 7a2.8 2.8 0 0 0-4-4L4 15z"/>',
@@ -26,7 +30,7 @@ const paths = {
 };
 const icon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${paths[name]}</svg>`;
 const brand = '<div class="brand"><span class="logomark" aria-hidden="true"><i></i><i></i><i></i></span>fithook</div>';
-const pageNames = {home:'Hoje',calendar:'Agenda',users:'Alunos',plans:'Planos',ranking:'Ranking',link:'Integrações'};
+const pageNames = {home:'Hoje',calendar:'Agenda',users:'Alunos',plans:'Planos',ranking:'Ranking',repasses:'Financeiro',link:'Integrações'};
 const statusNames = {confirmed:'Confirmado',registration:'Aguardando cadastro',presence:'Aguardando presença',paused:'Integração pausada',student_paused:'Aluno pausado',student_deleted:'Cadastro excluído',expired:'Expirado',pending:'Pendente',reversed:'Estornado',sending:'Enviando à operadora',review:'Conferir no portal'};
 const unitPref = Number(localStorage.getItem('pista.unit')) || null;
 const token = new URLSearchParams(location.search).get('convite');
@@ -36,11 +40,23 @@ const avatar = (name,id) => `<span class="avatar t${id%4}">${esc((name||'?').spl
 const labelDate = new Intl.DateTimeFormat('pt-BR',{weekday:'long',day:'numeric',month:'long',timeZone:'America/Sao_Paulo'});
 const dayFmt = new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo'});
 const timeFmt = new Intl.DateTimeFormat('pt-BR',{hour:'2-digit',minute:'2-digit',timeZone:'America/Sao_Paulo'});
-const pageHash={home:'',calendar:'#agenda',users:'#alunos',plans:'#planos',ranking:'#ranking',link:'#integracoes',directory:'#unidades',account:'#minha-conta',subscription:'#minha-conta/planos',invoices:'#minha-conta/faturas',checkout:'#checkout'};
-const pageFromHash=()=>location.hash==='#meu-plano'?'subscription':Object.keys(pageHash).find(key=>pageHash[key]===location.hash)||'home';
+const pageHash={history:'#historico',home:'',calendar:'#agenda',users:'#alunos',plans:'#planos',ranking:'#ranking',link:'#integracoes',repasses:'#financeiro/repasses',directory:'#unidades',account:'#minha-conta',subscription:'#minha-conta/planos',invoices:'#minha-conta/faturas',checkout:'#checkout'};
+const payoutRoutes={indicators:'#financeiro/repasses/indicadores',summary:pageHash.repasses,contracts:'#financeiro/repasses/contratos',statements:'#financeiro/repasses/demonstrativos',reconciliation:'#financeiro/repasses/conciliacao'};
+const pageFromHash=()=>location.hash==='#meu-plano'?'subscription':Object.values(payoutRoutes).includes(location.hash)?'repasses':Object.keys(pageHash).find(key=>pageHash[key]===location.hash)||'home';
 const hasModule=key=>state.modules.some(m=>m.key===key);
 const moduleTitle=key=>esc(state.modules.find(m=>m.key===key)?.name??pageNames[key]);
 let state, unit = unitPref, page=pageFromHash(), filter='all', search='', noticeTimer, version=0;
+let originFilter='all';
+let historyFilters={};
+function sourceFilter(withPrivate=false){
+  const providers=['TotalPass','Wellhub'];
+  if(withPrivate)providers.push('Particular');
+  return `<div class="origin-switch" role="group" aria-label="Filtrar por origem">
+    ${['all',...providers].map(p=>`<button data-origin="${p}" aria-pressed="${p===originFilter}">${p==='all'?'Todas':providerTag(p)}</button>`).join('')}
+  </div>`;
+}
+const fromOrigin=row=>originFilter==='all'||row.provider===originFilter;
+const environmentName=mode=>mode==='production'?'Produção':mode==='sandbox'?'Homologação':'Ambiente não classificado';
 async function api(path,body,params={}) {
   const url = new URL('/api/'+path,location.origin);
   for(const [key,value] of Object.entries(params))url.searchParams.set(key,value);
@@ -70,19 +86,69 @@ function dayVisits() {const today=dayFmt.format(Date.now());return state.visits.
 const isPending = v => !['confirmed','expired','reversed','student_deleted'].includes(v.status);
 function visitRow(v) {
   const action=v.status==='registration' && hasModule('users') ? btn('register:'+v.id,'Vincular','small') : v.status==='presence' && hasModule('link') ? btn('presence:'+v.id,'Registrar presença','small') : reversalButton(v);
-  return `<tr><td><div class="person">${avatar(v.name,v.id)}${esc(v.name||v.member)}</div></td><td>${providerTag(v.provider)}${v.provider!=='Particular'?`<small class="visit-origin">${v.environment==='sandbox'?'Homologação':v.outcome?'Via API':'Simulação'}</small>`:''}</td><td class="time">${timeFmt.format(v.at)}</td><td><span class="badge ${v.status}">${icon(v.confirmed?'check':'clock')}${statusNames[v.status]}</span></td><td>${action}</td></tr>`;
+  const profile=v.student_id && v.student_status!=='deleted' && hasModule('users');
+  const name=profile?`<button class="student-name" data-action="profile:${v.student_id}">${esc(v.name)}</button>`:esc(v.name||v.member);
+  const deadline=v.expires && v.expires>Date.now() && ['presence','registration','student_paused'].includes(v.status);
+  return `<tr><td><div class="person">${avatar(v.name,v.id)}${name}</div></td><td>${providerTag(v.provider)}${v.provider!=='Particular'?`<small class="visit-origin">${v.outcome?environmentName(v.environment):'Simulação'}</small>`:''}</td><td class="time">${timeFmt.format(v.at)}${deadline?`<small class="visit-origin">Até ${timeFmt.format(v.expires)}</small>`:''}</td><td><span class="badge ${v.status}">${icon(v.confirmed?'check':'clock')}${statusNames[v.status]}</span></td><td>${action}</td></tr>`;
+}
+function accessMessage(){
+  const a=state.entitlement;
+  if(!a)return '';
+  const when=a.end?new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'medium',timeZone:'America/Sao_Paulo'}).format(a.end):'';
+  const plan=page==='home'&&state.subscription?.assignment?.name;
+  if(a.status==='free')return plan?`<section class="access-message">${icon('plans')}<div>Plano ${esc(plan)} · Gratuito</div><a href="#minha-conta/planos">Ver plano</a></section>`:'';
+  const trial=a.status==='trial';
+  const title=trial?'Teste grátis · '+(a.remaining===1?'último dia':a.remaining+' dias restantes'):
+    a.status==='expired'?'Teste grátis encerrado':a.status==='sandbox'?'Pagamento de teste confirmado':'Pagamento necessário';
+  const text=trial?'Até '+when+' (Brasília). Sem cobrança automática.':
+    a.blocked?(a.end?'O teste terminou em '+when+' (Brasília). ':'')+(state.subscription?
+      state.subscription.checkout?'Conclua o pagamento de teste para reativar os módulos.':'Peça ao administrador do fithook para habilitar o checkout de teste.':
+      'Procure o titular da conta para regularizar o acesso.'):'Acesso de homologação. Nenhuma cobrança real.';
+  return `<section class="access-message${a.blocked?' expired':''}">${icon('clock')}<div><strong>${plan?'Plano '+esc(plan)+' · ':''}${title}</strong><p>${text}</p></div>
+    ${page==='home'&&state.subscription?'<a href="#minha-conta/planos">Ver plano</a>':''}</section>`;
+}
+function guidePanel(guide){
+  if(!guide)return '';
+  const {steps,pending}=guide;
+  const action=(label,key)=>!key?'':key.startsWith('#')?`<a class="btn small" href="${key}">${label}</a>`:btn(key,label,'small');
+  return `<section class="home-guide panel" aria-label="Primeiros passos">
+    <div class="guide-head"><h2>${guide.first?'Primeiros passos':'Conexões pendentes'}</h2>
+      <button data-action="hide-guide" aria-label="Dispensar orientações desta unidade">Dispensar ${icon('close')}</button></div>
+    <div class="guide-body">
+      ${steps.length?`<div class="guide-steps">${steps.map(([title,description,label,key])=>`<div>
+        <h3>${title}</h3><p>${description}</p>${action(label,key)}</div>`).join('')}</div>`:''}
+      ${pending.length?`<div class="setup-reminder">
+        <div><strong>Conectar operadoras</strong><a href="#integracoes">Ver integrações</a></div>
+        ${guide.first&&!steps.length?'<p class="sub">Conecte uma operadora para receber os pedidos de check-in dos alunos.</p>':''}
+        ${pending.map(c=>`<div><img class="operator-logo" src="/${c.provider.toLowerCase()}.svg" alt="${esc(c.provider)}">
+          ${btn('setup:'+c.provider,c.configured?'Conectar':'Ver configuração','small')}</div>`).join('')}
+        </div>`:''}
+    </div></section>`;
 }
 function dashboard() {
-  const visits=dayVisits(), open=visits.filter(isPending);
+  if(state.entitlement?.blocked)return accessMessage();
+  const guide=firstAccess(state);
+  const welcome=guide?.first?`Boas-vindas, ${esc(state.account.name.trim().split(/\s+/)[0])}!`:'Painel de hoje';
+  const visits=dayVisits().filter(fromOrigin), open=visits.filter(isPending);
   const rows=filter==='pending'?open:visits;
   const date=labelDate.format(new Date());
-  return `<div class="heading"><div><p class="date">${icon('calendar')}${esc(date[0].toUpperCase()+date.slice(1))}</p><h1>Painel de hoje</h1></div><div class="actions">${btn('pilot-shift','Roteiro do turno','small')}${hasModule('plans') || hasModule('link')?btn('court','Registrar chegada','primary','plus'):''}</div></div>
+  const pilot=state.subscription?.homeGuide!=null;
+  const canRegister=hasModule('plans')||hasModule('link');
+  const showArrival=canRegister&&!guide?.steps.some(step=>step[3]==='court');
+  const empty=filter==='pending'?'Nenhuma pendência hoje.':originFilter!=='all'?'Nenhuma entrada desta origem hoje.':
+    pilot&&hasModule('link')&&state.connections.some(c=>c.ready)?'Os pedidos de check-in aparecem aqui quando o aluno solicita a entrada pelo aplicativo.':
+    pilot&&hasModule('plans')?'As presenças da unidade aparecerão aqui assim que você registrar uma chegada.':'Nenhuma entrada hoje.';
+  return `<div class="heading home-title"><div><p class="date">${icon('calendar')}${esc(date[0].toUpperCase()+date.slice(1))}</p><h1>${welcome}</h1></div><div class="actions">${pilot?'':btn('pilot-shift','Roteiro do turno','small')}${showArrival?btn('court','Registrar chegada','primary','plus'):''}</div></div>
+  ${accessMessage()}${guidePanel(guide)}
+  ${hasModule('link')?sourceFilter(hasModule('plans')):''}
   <section class="metrics" aria-label="Resumo do dia">
-  <div class="metric hero"><div class="track"></div><div class="metric-label">${icon('check')}Check-ins confirmados</div><div><strong class="number">${visits.filter(v=>v.confirmed).length}</strong><small>de ${visits.length} entradas hoje</small></div></div>
+  <div class="metric hero"><div class="track"></div><div class="metric-label">${icon('check')}Check-ins confirmados</div><div><strong class="number">${visits.filter(v=>v.confirmed).length}</strong><small>de ${visits.length} entradas hoje${pilot&&visits.some(v=>v.confirmed&&!realVisit(v))?' · inclui testes ou eventos sem classificação':''}</small></div></div>
   <div class="metric"><div class="metric-label">${icon('clock')}Pendências</div><div><strong class="number">${open.length}</strong><small>Aguardando resolução</small></div></div>
-  <div class="metric"><div class="metric-label">${icon('link')}Conexões de produção</div><div><strong class="number">${state.connections.filter(c=>c.ready && !c.sandbox).length}<span style="font-size:1.1rem;color:#637267"> / 2</span></strong><small>Operadoras configuradas</small></div></div></section>
-  <section class="panel"><div class="panel-head"><div class="box-title"><h2>Entradas de hoje</h2><span class="count">${rows.length}</span></div><div class="tabs" aria-label="Filtrar entradas">${[['all','Todas'],['pending','Pendências']].map(([f,l])=>`<button data-filter="${f}" aria-pressed="${f===filter}" class="${f===filter?'active':''}">${l}</button>`).join('')}</div></div>
-  ${rows.length?`<div class="table-wrap"><table class="visits"><thead><tr><th>Aluno</th><th>Origem</th><th>Horário</th><th>Situação</th><th aria-label="Ações"></th></tr></thead><tbody>${rows.map(visitRow).join('')}</tbody></table></div>`:`<p class="empty">${filter==='pending'?'Nenhuma pendência hoje.':'Nenhuma entrada hoje.'}</p>`}</section>`;
+  ${pilot&&!canRegister&&!hasModule('users')?`<div class="metric"><div class="metric-label">${icon('plans')}Módulos ativos</div><div><strong class="number">${state.modules.length}</strong><small>Nesta unidade</small></div></div>`:
+    pilot&&!hasModule('link')?`<div class="metric"><div class="metric-label">${icon('users')}Alunos ativos</div><div><strong class="number">${state.students.filter(s=>s.status==='active').length}</strong><small>Nesta unidade</small></div></div>`:
+    `<div class="metric"><div class="metric-label">${icon('link')}Conexões de produção</div><div><strong class="number">${state.connections.filter(c=>c.ready && c.environment==='production').length}<span style="font-size:1.1rem;color:#637267"> / 2</span></strong><small>Operadoras da unidade</small></div></div>`}</section>
+  <section class="panel"><div class="panel-head"><div class="box-title"><h2>Entradas de hoje</h2><span class="count">${rows.length}</span></div>${hasModule('link')?btn('history','Histórico','small','clock'):''}<div class="tabs" aria-label="Filtrar entradas">${[['all','Todas'],['pending','Pendências']].map(([f,l])=>`<button data-filter="${f}" aria-pressed="${f===filter}" class="${f===filter?'active':''}">${l}</button>`).join('')}</div></div>
+  ${rows.length?`<div class="table-wrap"><table class="visits"><thead><tr><th>Aluno</th><th>Origem</th><th>Horário</th><th>Situação</th><th aria-label="Ações"></th></tr></thead><tbody>${rows.map(visitRow).join('')}</tbody></table></div>`:`<p class="empty">${empty}</p>`}</section>`;
 }
 const shiftTasks=[
   ['plans','Professor · Planos e Pix','Crie um mensal e uma aula avulsa. Vincule cada plano a uma ficha fictícia e registre o Pix simulado.'],
@@ -226,7 +292,7 @@ function addOperator(s) {
 function resolveRegistration(v) {
   const eligible=state.students.filter(s=>s.status==='active' && !s.links.some(k=>k.provider===v.provider));
   modal('Identificar aluno',`<p class="sub pending-key">${esc(v.provider)} · ${esc(v.member)}</p>`+
-    (eligible.length?form(`<label>Ficha existente<select name="student" required><option value="">Selecione o aluno</option>${eligible.map(s=>`<option value="${s.id}">${esc(s.name)} · Ficha ${s.id}</option>`).join('')}</select></label>`,'Vincular a esta ficha'):'<p class="sub">Nenhuma ficha disponível para este vínculo.</p>')+
+    (eligible.length?form(`<label>Ficha existente<select name="student" required><option value="">Selecione o aluno</option>${eligible.map(s=>`<option value="${s.id}">${esc(s.name)} · Ficha ${s.id}${s.whatsapp?' · WhatsApp final '+esc(s.whatsapp.slice(-4)):''}</option>`).join('')}</select></label><p class="sub">Confirme a ficha com o aluno antes de vincular o identificador.</p>`,'Vincular a esta ficha'):'<p class="sub">Nenhuma ficha disponível para este vínculo.</p>')+
     (state.unit.enrollment?btn('newvisit:'+v.id,'Cadastrar novo aluno','court-secondary'):'<p class="sub">O cadastro de novos alunos está pausado.</p>'));
   const f=dialog.querySelector('form');
   if (f) f.onsubmit=submit(async data=>{
@@ -240,11 +306,17 @@ function students() {
   <section class="panel"><div class="panel-head"><h2>Alunos cadastrados</h2><input class="search" id="search" aria-label="Buscar aluno" placeholder="Nome ou identificador" value="${esc(search)}"></div><div class="table-wrap" id="student-rows">${studentRows()}</div><div class="enroll"><strong>Novos cadastros ${state.unit.enrollment?'abertos':'pausados'}</strong>${state.unit.enrollment?btn('invite','Link de convite','small','link'):''}${canAdmin()?btn('enrollment',state.unit.enrollment?'Pausar novos cadastros':'Abrir novos cadastros','small'):''}</div></section>`;
 }
 function connections() {
-  return `<div class="heading"><div><h1>${moduleTitle('link')}</h1><p class="sub">Receba os check-ins e valide as chegadas à quadra.</p></div></div>
-    <div class="cards">${state.connections.map(c=>`<article class="card integration-card">${providerTag(c.provider)}
+  const today=dayVisits();
+  return `<div class="heading"><div><h1>${moduleTitle('link')}</h1><p class="sub">Acompanhe as conexões e os check-ins de ${esc(state.unit.name)}.</p></div>${btn('history','Histórico','small','clock')}</div>
+    <div class="cards">${state.connections.map(c=>`<article class="card integration-card">
+    <img class="operator-logo" alt="${c.provider}" src="/${c.provider.toLowerCase()}.svg">
     <h2>${c.ready?(c.sandbox?'Conectada em homologação':'Conexão configurada'):c.configured?'Pronta para configurar':c.provider==='TotalPass' && state.role==='admin'?'Configuração do servidor pendente':'Aguardando credenciamento'}</h2>
-    <p class="sub">${c.provider==='TotalPass'?'Conecte a unidade com a chave gerada no portal TotalPass.':'Vincule a academia pelo Gym ID liberado pelo Wellhub.'}</p>
-    ${btn('setup:'+c.provider,c.ready?'Detalhes da conexão':'Conectar','primary')}
+    <p class="sub">${c.ready?environmentName(c.environment):c.provider==='TotalPass'?'Conecte a unidade com a chave gerada no portal TotalPass.':'Vincule a academia pelo Gym ID liberado pelo Wellhub.'}</p>
+    <dl class="operator-stats">
+      <div><dt>Último evento de check-in</dt><dd>${c.lastReceived?dayFmt.format(c.lastReceived)+' · '+timeFmt.format(c.lastReceived):'Sem registro'}</dd></div>
+      <div><dt>Pendências de hoje</dt><dd>${today.filter(v=>v.provider===c.provider && isPending(v)).length}</dd></div>
+    </dl>
+    <div class="actions">${btn('setup:'+c.provider,c.ready?'Detalhes da conexão':'Conectar','primary')}${btn('open-visits:'+c.provider,'Ver check-ins','small')}</div>
     ${!c.ready?`<div class="plan-foot"><small>Simulação ${c.enabled?'ativa':'pausada'}</small>${canAdmin()?btn('connection:'+c.provider,c.enabled?'Pausar simulação':'Ativar simulação','small'):''}</div>`:''}</article>`).join('')}</div>`;
 }
 function setupDialog(provider) {
@@ -263,7 +335,7 @@ function setupDialog(provider) {
     <ol class="setup-steps">${steps.map((s,i)=>`<li><span class="setup-num" aria-hidden="true">${i+1}</span><span>${s}</span></li>`).join('')}</ol>
     <a class="setup-guide" href="${guide}" target="_blank" rel="noopener noreferrer">Ver guia oficial ↗</a>`;
   let content=stepsBlock;
-  if (c.ready) content=`<div class="connect-ready">${icon('check')}<div><strong>Unidade conectada</strong><p class="sub">${c.sandbox?'Ambiente de homologação. ':''}Acompanhe as entradas em Hoje e registre a presença do aluno na quadra.</p></div></div>`;
+  if (c.ready) content=`<div class="connect-ready">${icon('check')}<div><strong>Unidade conectada</strong><p class="sub">${environmentName(c.environment)}. Acompanhe as entradas em Hoje e registre a presença na unidade.</p></div></div>`;
   else if (state.role==='admin' && tp) {
     const keyField=`<label class="connect-key"><span class="connect-key-label">Chave da unidade</span><span class="connect-key-hint">Cole aqui a chave copiada no portal TotalPass</span><input type="password" name="placeKey" autocomplete="off" maxlength="256" required placeholder="Cole a chave da unidade" ${c.configured?'':'disabled'}></label>`;
     if (c.configured) content+=form(keyField,'Conectar');
@@ -364,6 +436,42 @@ function assignDialog(id,studentId) {
     notice('Plano vinculado e Pix registrado.');
   });
 }
+const signupFlow=signupScreens({app,brand,esc,icon,money,submit,api,refresh,environmentName,
+  create:async data=>finishAuth(await api('auth/signup',data),true)});
+async function beginSignup(){
+  const hash=location.hash;
+  if(['#cadastro/plano','#cadastro/totalpass','#cadastro/wellhub'].includes(hash)){
+    history.replaceState(null,'','/');
+    authDialog('login');
+    return;
+  }
+  const [,offer,cycle]=hash.split('/');
+  const ticket=++version;
+  const {plans,onboarding,paused}=await api('public/plans');
+  if(hash!==location.hash||ticket!==version)return;
+  if(paused){
+    history.replaceState(null,'','/');
+    modal('Novas contratações pausadas','<p class="sub">Já tem uma conta? Entre para acompanhar seu plano e seus pagamentos.</p>'+btn('login','Entrar','primary'));
+    return;
+  }
+  if(!onboarding){
+    history.replaceState(null,'','/');
+    authDialog('signup');
+    return;
+  }
+  signupFlow.signup(plans,offer,cycle);
+}
+async function finishAuth(result,reset){
+  unit=result.unit;localStorage.setItem('pista.unit',unit);search='';filter='all';
+  if(reset)history.replaceState(null,'','/');
+  page=pageFromHash();window.scrollTo(0,0);
+  if(dialog.open)dialog.close();
+  if(result.recovery)modal('Guarde seu código de recuperação',`<p class="sub">Use este código para criar uma nova senha se perder o acesso à conta.</p><label class="recovery">Código de recuperação<input readonly value="${esc(result.recovery)}"></label>${btn('close',result.unit&&app.querySelector('.join-flow')?'Continuar para os planos':'Concluir','primary')}`);
+  else notice('Login realizado.');
+  try{await refresh(true);}catch{
+    app.innerHTML='<p class="loading" role="alert">Sua sessão foi iniciada. <a href="/">Retomar acesso</a></p>';
+  }
+}
 function authDialog(mode,inviteCode='') {
   const signup=mode==='signup', recover=mode==='recover',title=signup?'Criar conta':recover?'Recuperar acesso':'Entrar';
   modal(title,form(`${signup?'<label>Seu nome<input name="name" required maxlength="80" autocomplete="name"></label>':''}
@@ -375,13 +483,7 @@ function authDialog(mode,inviteCode='') {
   dialog.querySelector('form').onsubmit=submit(async data=>{
     if(inviteCode&&!recover)data.code=inviteCode;
     const result=await api('auth/'+mode,data);
-    unit=result.unit;localStorage.setItem('pista.unit',unit);page=pageFromHash();search='';filter='all';
-    if((inviteCode&&!recover) || app.querySelector('.landing') && page==='home')history.replaceState(null,'','/');
-    window.scrollTo(0,0);
-    await refresh(true);
-    dialog.close();
-    if(result.recovery) modal('Guarde seu código de recuperação',`<p class="sub">Use este código para criar uma nova senha se perder o acesso à conta.</p><label class="recovery">Código de recuperação<input readonly value="${esc(result.recovery)}"></label>${btn('close','Concluir','primary')}`);
-    else notice('Conta conectada.');
+    await finishAuth(result,(inviteCode&&!recover)||app.querySelector('.join-flow')||app.querySelector('.landing')&&page==='home');
   });
 }
 function addUnitDialog(){
@@ -397,7 +499,7 @@ function addUnitDialog(){
 let activeCustomer=null;
 const platformCycles={monthly:'Mensal',annual:'Anual'};
 let platformCatalog=[], platformModules=[];
-const moduleIcons={calendar:'Calendário',users:'Pessoas',plans:'Cartão',ranking:'Gráfico',link:'Conexão',directory:'Unidade',pulse:'Atividade',clock:'Relógio',pin:'Local',check:'Confirmação'};
+const moduleIcons={calendar:'Calendário',users:'Pessoas',plans:'Cartão',repasses:'Repasses',ranking:'Gráfico',link:'Conexão',directory:'Unidade',pulse:'Atividade',clock:'Relógio',pin:'Local',check:'Confirmação'};
 function reaisToCents(value){
   const text=value.trim().replace(',','.');
   if(!text)return null;
@@ -611,11 +713,23 @@ async function loadBillingSettings(target,env){
       ${env==='sandbox'?`<label>Conta piloto<select name="pilot"><option value="">Checkout desativado</option>${customers.map(c=>`<option value="${c.id}" ${s.pilot===c.id?'selected':''}>${esc(c.name)} · ${esc(c.email)}</option>`).join('')}</select></label>`:'<p class="sub">Nesta etapa, produção permite configurar a conexão e receber eventos. O checkout está disponível em sandbox.</p>'}
       <div class="billing-details"><p>Credencial · ${s.configured?'Validada':'Pendente'}</p><p>Webhook · ${s.ready?'Configurado':'Pendente'}</p>
       <p>Último evento · ${s.lastEvent?esc(new Date(s.lastEvent).toLocaleString('pt-BR')):'Aguardando'}</p>
-      ${s.url?`<small>${esc(s.url)}</small>`:'<p>Configure a origem HTTPS pública do webhook no backend.</p>'}
-      ${!s.keyReady?'<p>Configure FITHOOK_BILLING_MASTER_KEY no backend antes de salvar.</p>':''}${s.error?`<p>${esc(s.error)}</p>`:''}</div>
+      ${s.url?`<small>Webhook · ${esc(s.url)}</small>`:'<p>O webhook usará o endereço atual do servidor ao salvar. Em produção, configure PISTA_PUBLIC_ORIGIN.</p>'}
+      <p>Chave de cifragem · ${s.keyReady?(s.keyManaged?'Definida no ambiente':'Gerada automaticamente'):'Pendente'}</p>
+      ${s.keyReady && !s.keyManaged?'<button type="button" class="btn small" data-rotate-key>Regenerar chave</button>':''}
+      ${s.error?`<p>${esc(s.error)}</p>`:''}</div>
       <p class="error" role="alert"></p><button class="btn primary" type="submit">${s.configured?'Salvar e sincronizar webhook':'Salvar e testar conexão'}</button></form>`;
     const picker=target.querySelector('#billing-env');
     picker.value=env;picker.onchange=()=>loadBillingSettings(target,picker.value);
+    const rotate=target.querySelector('[data-rotate-key]');
+    if(rotate)rotate.onclick=()=>{
+      modal('Regenerar chave de cifragem',form(`<p class="sub">Uma nova chave será gerada. As credenciais salvas serão apagadas e será preciso informar a chave de API do Asaas novamente.</p>`,'Regenerar chave'));
+      dialog.querySelector('form').onsubmit=submit(async()=>{
+        await api('admin/payments/master',{});
+        dialog.close();
+        if(target.isConnected)await loadBillingSettings(target,env);
+        notice('Chave regenerada. Informe a chave de API e salve novamente.');
+      });
+    };
     target.querySelector('form').onsubmit=submit(async data=>{
       picker.disabled=true;
       try{
@@ -626,19 +740,53 @@ async function loadBillingSettings(target,env){
   }catch(err){if(target.isConnected)target.innerHTML=`<p role="alert">${esc(err.message)}</p>${btn('reload-directory','Tentar novamente')}`;}
 }
 const billingLabels={creating:'Registrando',review:'Aguardando conferência',pending:'Aguardando cobrança',PENDING:'Aguardando pagamento',CONFIRMED:'Pagamento confirmado',RECEIVED:'Pagamento recebido',OVERDUE:'Pagamento vencido',REFUNDED:'Pagamento estornado',cancelled:'Renovação cancelada'};
+let pixTimer;
+function showPix(target,qr){
+  const area=target.querySelector('.billing-pix');
+  const raw=typeof qr.expires==='string'?qr.expires.trim():'';
+  // Only a timestamp with an explicit offset identifies an exact cutoff.
+  const deadline=/(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw)?Date.parse(raw):NaN;
+  const validity=Number.isFinite(deadline)?dayFmt.format(deadline)+' às '+timeFmt.format(deadline)+' (Brasília)':
+    /^\d{4}-\d\d-\d\d$/.test(raw)?shortDate(raw):raw;
+  const expired=()=>Date.now()>=deadline;
+  function check(){
+    if(!area.isConnected)return;
+    if(expired()){
+      area.innerHTML='<p role="status">Este código Pix venceu. Use <strong>Atualizar situação</strong> para consultar o mesmo pedido.</p>';
+    }else if(Number.isFinite(deadline)){
+      pixTimer=setTimeout(check,Math.min(86400000,Math.max(1,deadline-Date.now())));
+    }
+  }
+  area.innerHTML=`${qr.image?`<img width="208" height="208" alt="QR Code Pix de teste" src="data:image/png;base64,${esc(qr.image)}">`:''}
+    ${validity?`<small>Válido até ${esc(validity)}</small>`:''}
+    ${qr.code?`<label>Pix copia e cola<input readonly value="${esc(qr.code)}"></label><button class="btn primary" data-copy-pix>Copiar código Pix</button>`:''}`;
+  const copy=area.querySelector('[data-copy-pix]');
+  if(copy)copy.onclick=async()=>{
+    if(expired()){check();return;}
+    try{await navigator.clipboard.writeText(qr.code);notice('Código copiado.');}
+    catch{area.querySelector('input')?.select();notice('Selecione e copie o código.');}
+  };
+  check();
+}
 async function loadCheckout(target){
   try{
     const [{order},{offers}]=await Promise.all([api('billing/status'),api('billing/plans')]);
     if(!target.isConnected)return;
-    const head='<a class="settings-back" href="#minha-conta/planos">← Planos da conta</a><div class="heading"><div><h1>Escolher plano</h1><p class="sub">Checkout de teste · nenhuma cobrança real.</p></div></div>';
-    if(order && order.status!=='cancelled'){
+    if(order&&['CONFIRMED','RECEIVED','RECEIVED_IN_CASH'].includes(order.status)&&
+       (state.subscription.onboarding||state.entitlement?.blocked)){
+      await refresh(false);
+      if(!target.isConnected)return;
+    }
+    const active=order&&order.status!=='cancelled';
+    const head=`<a class="settings-back" href="#minha-conta/planos">← Planos da conta</a><div class="heading"><div><h1>${active?'Seu pagamento':'Escolher plano'}</h1><p class="sub">Checkout de teste · nenhuma cobrança real.</p></div></div>`;
+    clearTimeout(pixTimer);
+    if(active){
       target.innerHTML=head+`<article class="card billing-order"><h2>${esc(order.name)}</h2><p>${platformCycles[order.cycle]} · ${money(order.cents)} · ${order.method==='PIX'?'Pix':'Cartão'}</p>
         <p role="status"><strong>${esc(billingLabels[order.status]||order.status)}</strong></p><p>Vencimento · ${esc(shortDate(order.due))}</p>
-        ${order.qr?`<img width="208" height="208" alt="QR Code Pix de teste" src="data:image/png;base64,${esc(order.qr.image)}"><label>Pix copia e cola<input readonly value="${esc(order.qr.code)}"></label><small>Validade · ${esc(order.qr.expires)}</small><button class="btn small" data-copy-pix>Copiar código</button>`:''}
+        ${order.qr?'<div class="billing-pix"></div>':''}
         <div class="actions"><button class="btn" data-refresh>Atualizar situação</button>${order.canCancel?'<button class="btn small danger" data-cancel>Cancelar renovação</button>':''}</div></article>`;
-      target.querySelector('[data-refresh]').onclick=()=>loadCheckout(target);
-      const copy=target.querySelector('[data-copy-pix]');
-      if(copy)copy.onclick=async()=>{try{await navigator.clipboard.writeText(order.qr.code);notice('Código copiado.');}catch{target.querySelector('input').select();notice('Selecione e copie o código.');}};
+      target.querySelector('[data-refresh]').onclick=e=>{e.currentTarget.disabled=true;loadCheckout(target);};
+      if(order.qr)showPix(target,order.qr);
       const cancel=target.querySelector('[data-cancel]');
       if(cancel)cancel.onclick=()=>{
         modal('Cancelar renovação de teste?',form(`<p>${esc(order.name)} · ${money(order.cents)} por ${order.cycle==='monthly'?'mês':'ano'}.</p>`,'Confirmar cancelamento'));
@@ -653,7 +801,7 @@ async function loadCheckout(target){
   }catch(err){if(target.isConnected)target.innerHTML=`<p role="alert">${esc(err.message)}</p>${btn('reload-directory','Tentar novamente')}`;}
 }
 function checkoutDialog(q){
-  const attempt=crypto.randomUUID();
+  let attempt=crypto.randomUUID();
   modal('Checkout',form(`<h3>${esc(q.name)} · ${platformCycles[q.cycle]}</h3><p><strong>${money(q.cents)}</strong> por ${q.cycle==='monthly'?'mês':'ano'} · primeiro vencimento em ${esc(shortDate(q.due))}.</p>
     <p class="sub">Homologação do plano e dos módulos incluídos. Os adicionais contratados separadamente ficam fora desta simulação.</p>
     <label>Meio de pagamento<select name="method"><option value="PIX">Pix · QR Code a cada vencimento</option><option value="CREDIT_CARD">Cartão de crédito · assinatura</option></select></label>
@@ -668,11 +816,40 @@ function checkoutDialog(q){
   f.elements.method.onchange=()=>{const fields=f.querySelector('[data-card]');fields.hidden=fields.disabled=f.elements.method.value!=='CREDIT_CARD';};
   f.onsubmit=submit(async data=>{
     const card=data.method==='CREDIT_CARD'?{number:data.number,month:data.month,year:data.year,ccv:data.ccv}:undefined;
-    await api('billing/checkout',{attempt,plan:q.plan,cycle:q.cycle,cents:q.cents,due:q.due,method:data.method,card,accepted:true});
+    try{
+      await api('billing/checkout',{attempt,plan:q.plan,cycle:q.cycle,cents:q.cents,due:q.due,revision:q.revision,method:data.method,card,accepted:true});
+    }catch(err){
+      // Only a definitive refusal closes this attempt. A timeout can still leave an active order.
+      if(err.status===422){
+        attempt=crypto.randomUUID();
+        throw Error('Operação recusada. Confira os dados de teste ou escolha outro meio de pagamento.');
+      }
+      if(!err.status||err.status>=500||err.status===409){
+        dialog.close();
+        render();
+        notice('Confira a situação da contratação antes de tentar novamente.');
+        return;
+      }
+      throw err;
+    }
     dialog.close();render();
   });
 }
 
+function pilotPanel(p){
+  if(!p)return '';
+  const items=[['Contas criadas',p.started],['Planos confirmados',p.confirmed],['Primeiro acesso',p.opened],
+    ['Testes grátis',p.trial],['Planos gratuitos',p.free],['Ativações no sandbox',p.sandbox]];
+  return `<section class="panel signup-pilot"><div class="panel-head"><h2>Contratação · piloto local</h2>
+    <span class="sub">${p.paused?'Contratações pausadas':'Cadastros abertos'}</span></div>
+    <dl>${items.map(([label,value])=>`<div><dt>${label}</dt><dd>${Number(value)}</dd></div>`).join('')}</dl>
+    <p>Contas com fatura de teste em aberto <strong>${Number(p.pending)}</strong></p>
+    <h3>Escolhas no cadastro</h3>
+    ${[['TotalPass',p.tpConnected,p.tpLater],['Wellhub',p.wellConnected,p.wellLater]].map(([provider,connected,later])=>
+      `<p><strong>${provider}</strong><span>Conectada · ${Number(connected)}</span><span>Adiada · ${Number(later)}</span></p>`).join('')}
+    <small>Totais desde a criação das contas. O primeiro acesso conta uma vez por titular ao abrir Hoje. Pagamentos simulados ficam fora da receita real.</small>
+  </section>`;
+}
 async function settingsPage(target,section){
   const detail=location.hash==='#configuracoes/integracoes/pagamentos/asaas';
   const titles={geral:'Geral',integracoes:detail?'Asaas':'Integrações',modulos:'Módulos'};
@@ -680,11 +857,11 @@ async function settingsPage(target,section){
   const body=target.querySelector('.settings-body');
   try{
     if(section==='geral'){
-      const {plans,modules}=await api('admin/plans');
+      const {plans,modules,pilot}=await api('admin/plans',null,{pilot:1});
       if(!body.isConnected)return;
       body.innerHTML=`<section class="panel"><div class="panel-head"><h2>Plataforma</h2></div>
         <a class="settings-row" href="#planos-saas"><span class="module-icon">${icon('plans')}</span><span><strong>Planos da plataforma</strong><small>${plans.length} ${plans.length===1?'plano':'planos'} no catálogo</small></span><span aria-hidden="true">›</span></a>
-        <a class="settings-row" href="#configuracoes/modulos"><span class="module-icon">${icon('layers')}</span><span><strong>Módulos disponíveis</strong><small>${modules.filter(m=>m.enabled).length} de ${modules.length} ativos</small></span><span aria-hidden="true">›</span></a></section>`;
+        <a class="settings-row" href="#configuracoes/modulos"><span class="module-icon">${icon('layers')}</span><span><strong>Módulos disponíveis</strong><small>${modules.filter(m=>m.enabled).length} de ${modules.length} ativos</small></span><span aria-hidden="true">›</span></a></section>${pilotPanel(pilot)}`;
       return;
     }
     if(section==='integracoes'){
@@ -744,6 +921,11 @@ function platformPanel(){
   else loadDirectory($('#platform-content'),match?.[1]);
 }
 window.addEventListener('hashchange',()=>{
+  if(!state&&!token&&!new URLSearchParams(location.search).has('equipe')){
+    if(location.hash.split('/')[0]==='#cadastro')beginSignup().catch(()=>notice('Não foi possível consultar os planos. Tente novamente.'));
+    else if(app.querySelector('.join-flow'))landing();
+    return;
+  }
   if(!state)return;
   if(state.account?.superadmin){platformPanel();return;}
   page=pageFromHash();render();
@@ -757,23 +939,50 @@ function teamDialog() {
   });
 }
 let agendaFrom=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo'}).format(Date.now());
-let agendaVersion=0, agendaSources=[];
+let agendaVersion=0, agendaSources=[], agendaRows=[];
 const bookingLabels=new Map(Object.entries({active:'Ativa',confirmed:'Confirmada',requested:'Solicitada',pending:'Pendente',cancelled:'Cancelada',late_cancelled:'Cancelada fora do prazo',expired:'Expirada',rejected:'Recusada'}));
 function agendaPage(){
-  agendaSources=[];
+  agendaSources=[];agendaRows=[];
   return `<div class="heading"><div><h1>${moduleTitle('calendar')}</h1><p class="sub">Reservas dos aplicativos parceiros, no horário de São Paulo.</p></div></div>
+    ${sourceFilter()}
     <section class="panel"><div class="panel-head"><h2>Reservas da semana</h2><div class="actions">
     <label class="agenda-date">A partir de <input id="agenda-from" type="date" value="${esc(agendaFrom)}"></label>${btn('agenda-refresh','Atualizar','small')}</div></div>
     <div id="agenda-rows" aria-live="polite"><p class="empty">Buscando reservas…</p></div></section>
     <section class="agenda-connections" aria-label="Conexões da agenda" id="agenda-sources"></section>`;
 }
-function bookingRows(rows){
+function bookingRows(all){
+  const rows=all.filter(fromOrigin);
   if(!rows.length)return '<p class="empty">Nenhuma reserva recebida para estes sete dias.</p>';
   return '<ul class="booking-list">'+rows.map(r=>{
     const time=r.starts==null?'Horário a confirmar':dayFmt.format(r.starts)+' · '+timeFmt.format(r.starts);
     const badge=['cancelled','late_cancelled','expired','rejected'].includes(r.status)?'expired':['active','confirmed'].includes(r.status)?'confirmed':'';
-    return `<li><div><strong>${esc(r.person||'Nome não informado')}</strong><span>${esc(r.class_name||'Aula a identificar')} · ${esc(time)}</span></div><div>${providerTag(r.provider)}<span class="badge ${badge}">${esc(bookingLabels.get(r.status)||r.status)}</span></div></li>`;
+    const canLink=hasModule('link') && state.account && (r.visit || (r.environment && r.starts && ['active','confirmed','requested','pending'].includes(r.status)));
+    const action=canLink?btn('booking-visit:'+all.indexOf(r),r.visit?'Ver vínculo':'Vincular check-in','small'):'';
+    return `<li><div><strong>${esc(r.person||'Nome não informado')}</strong><span>${esc(r.class_name||'Aula a identificar')} · ${esc(time)}</span>
+      ${r.visit?`<span>${badge==='expired'?'Revisar vínculo':'Check-in vinculado'} · #${r.visit}</span>`:''}</div><div>${providerTag(r.provider)}<span class="badge ${badge}">${esc(bookingLabels.get(r.status)||r.status)}</span>${action}</div></li>`;
   }).join('')+'</ul>';
+}
+function bookingVisitDialog(row){
+  const selected=unit;
+  const info=`<p class="sub">${esc(row.person||'Nome não informado')} · ${esc(row.provider)} · ${dayFmt.format(row.starts)} às ${timeFmt.format(row.starts)} · ${environmentName(row.environment)}</p>`;
+  const choices=state.visits.filter(v=>v.provider===row.provider && v.environment===row.environment &&
+    v.outcome==='confirmed' && v.student_id && v.student_status!=='deleted' && dayFmt.format(v.at)===dayFmt.format(row.starts) &&
+    !agendaRows.some(r=>r.visit===v.id));
+  const linked=state.visits.find(v=>v.id===row.visit);
+  if(!row.visit && !choices.length){
+    modal('Vincular check-in',info+'<p class="alert">Nenhum check-in confirmado disponível neste dia para a mesma operadora e ambiente.</p>');
+    return;
+  }
+  const fields=row.visit?`<p>Check-in #${row.visit} · ${esc(linked?.name||'Ficha indisponível')}</p><p class="sub">Remover este vínculo preserva o check-in e a reserva.</p>`:
+    `<label>Check-in confirmado<select name="visit" required><option value="">Selecione a visita</option>
+    ${choices.map(v=>`<option value="${v.id}">${timeFmt.format(v.at)} · ${esc(v.name)} · Ficha ${v.student_id} · ID final ${esc(v.member.slice(-4))}</option>`).join('')}</select></label>
+    <label class="check"><input type="checkbox" required>Conferi que a reserva e o check-in são da mesma pessoa.</label>`;
+  modal(row.visit?'Check-in vinculado':'Vincular check-in',form(info+fields,row.visit?'Remover vínculo':'Vincular à reserva'));
+  dialog.querySelector('form').onsubmit=submit(async data=>{
+    if(selected!==unit)throw new Error('A unidade mudou. Reabra a agenda.');
+    await api('booking-visit',{provider:row.provider,reference:row.reference,updated:row.updated,previous:row.visit||0,visit:Number(data.visit||0)});
+    dialog.close();await loadAgenda();notice(row.visit?'Vínculo removido.':'Check-in vinculado à reserva.');
+  });
 }
 function bookingSources(sources){
   if(!sources.length)return '<p class="sub">Entre na conta da unidade para conectar as agendas.</p>';
@@ -781,7 +990,7 @@ function bookingSources(sources){
     const well=s.provider==='Wellhub';
     const status=s.ready?(well?'Recebimento habilitado':'Conectada'):s.configured?'Pronta para conectar':'Configuração pendente';
     const action=s.ready && well?'Ver endereço':s.ready?'':s.configured?'Conectar':'Ver configuração';
-    return `<div class="card"><div>${providerTag(s.provider)}<p class="sub">${status}${well && s.sandbox?' · Homologação':''}</p></div>${state.role==='admin'&&action?btn('agenda-connect:'+s.provider,action,'small'):''}</div>`;
+    return `<div class="card"><div>${providerTag(s.provider)}<p class="sub">${status}${s.ready?' · '+environmentName(s.environment):''}</p></div>${state.role==='admin'&&action?btn('agenda-connect:'+s.provider,action,'small'):''}</div>`;
   }).join('');
 }
 async function loadAgenda(){
@@ -791,7 +1000,8 @@ async function loadAgenda(){
     const data=await api('bookings',null,{from:agendaFrom});
     if(ticket!==agendaVersion || unit!==selected || !rows.isConnected)return;
     agendaSources=data.sources;
-    for(const [el,html] of [[rows,bookingRows(data.rows)],[sources,bookingSources(data.sources)]]){
+    agendaRows=data.rows;
+    for(const [el,html] of [[rows,bookingRows(data.rows)],[sources,bookingSources(data.sources.filter(fromOrigin))]]){
       if(el.lastMarkup!==html){el.innerHTML=html;el.lastMarkup=html;}
     }
   }catch(err){
@@ -829,13 +1039,23 @@ function accountPage(){
   const summary=`<section class="panel"><div class="panel-head"><h2>Resumo da conta</h2></div>
     <dl class="invoice-detail"><div><dt>${owner?'Titular':'Usuário'}</dt><dd>${esc(state.account.name)}</dd></div><div><dt>Unidade selecionada</dt><dd>${esc(state.unit.name)}</dd></div>
     ${owner?`<div><dt>Plano atual</dt><dd>${esc(state.subscription.assignment?.name||'Sem plano vinculado')}</dd></div>`:''}</dl>
-    <div class="account-actions">${state.role==='admin'?btn('team','Convidar equipe','small'):''}${btn('logout','Sair da conta','small')}</div></section>`;
+    <div class="account-actions">${state.role==='admin'&&!state.entitlement?.blocked?btn('team','Convidar equipe','small'):''}
+      ${state.subscription?.homeGuide===false?btn('show-guide','Mostrar orientações em Hoje','small'):''}
+      ${state.subscription?.homeGuide!=null?btn('pilot-shift','Roteiro do turno','small'):''}
+      ${btn('logout','Sair da conta','small')}</div></section>`;
   return `<div class="heading"><div><h1>Minha conta</h1><p class="sub">${esc(name)}</p></div></div>${tabs}${page==='subscription'?subscriptionPage():page==='invoices'?'<div id="invoices-list"></div>':summary}`;
 }
 function subscriptionPage(){
   const {assignment,catalog}=state.subscription;
-  const choose=state.subscription.checkout?btn('choose-billing','Escolher plano · teste','primary'):'';
+  const access=state.entitlement;
+  const choose=state.subscription.checkout&&(!access||access.blocked||access.status==='sandbox')?
+    btn('choose-billing',access?.blocked?'Regularizar plano · teste':access?'Ver assinatura de teste':'Escolher plano · teste','primary'):'';
+  const preference=state.subscription.onboarding;
+  if(!assignment&&preference?.checkout_at)return '<section class="card"><h2>Aguardando pagamento</h2><p class="sub">A contratação ainda não foi ativada.</p><div class="actions">'+choose+'<a class="btn" href="#cadastro/plano">Rever escolha</a></div></section>';
   if(!assignment)return choose+'<section class="card"><h2>Conta sem plano vinculado</h2><p class="sub">Solicite o vínculo de um plano à administração do fithook para contratar módulos adicionais.</p></section>';
+  if(access?.blocked)return `${accessMessage()}<section class="card"><h2>${esc(assignment.name)}</h2>
+    <p>${platformCycles[assignment.cycle]} · ${money(assignment.price_cents)}</p>
+    <p class="sub">Os dados de todas as unidades estão preservados. Consulte seus pagamentos em <a href="#minha-conta/faturas">Faturas</a>.</p>${choose}</section>`;
   const included=catalog.filter(m=>m.enabled && m.included), extras=catalog.filter(m=>m.extra_cents!==null);
   const offers=catalog.filter(m=>m.enabled && !m.included && m.extra_cents===null);
   const extraTotal=extras.reduce((total,m)=>total+(m.enabled?m.extra_cents:0),0);
@@ -844,7 +1064,7 @@ function subscriptionPage(){
       ${kind==='included'?'':`<small>${m.enabled?money(m.extra_cents??m.price_cents)+' / mês':'Suspenso na plataforma'}</small>`}</div>
       ${kind==='offer'?btn('subscribe-module:'+m.key,'Contratar','small primary'):kind==='extra'?btn('cancel-module:'+m.key,'Cancelar','small'):''}</li>`).join('')}</ul>`:`<p class="sub module-empty">${empty}</p>`}</section>`;
   }
-  return `<section class="card"><h2>${esc(assignment.name)}</h2>${choose}<p><strong>${money(assignment.price_cents)}</strong> / ${assignment.cycle==='monthly'?'mês':'ano'}</p>
+  return `${accessMessage()}<section class="card"><h2>${esc(assignment.name)}</h2>${choose}<p><strong>${money(assignment.price_cents)}</strong> / ${assignment.cycle==='monthly'?'mês':'ano'}</p>
     ${extras.length?`<p>Adicionais ativos · ${money(extraTotal)} / mês</p>`:''}</section>
     ${section('Incluídos no plano',included,'included','Nenhum módulo ativo incluído.')}
     ${extras.length?section('Adicionais contratados',extras,'extra',''):''}
@@ -862,19 +1082,70 @@ function extraDialog(key,cancel){
     dialog.close();notice(cancel?'Adicional cancelado.':'Módulo disponível para a conta.');
   });
 }
+let payoutMonth=agendaFrom.slice(0,7);
+const payoutView={
+  filters:{span:'6',provider:'all'},
+  openMonth(month,tab){payoutMonth=month;this.tab=tab;render();},
+  get tab(){return Object.keys(payoutRoutes).find(key=>payoutRoutes[key]===location.hash)||'summary';},
+  set tab(key){history.replaceState(null,'',location.pathname+location.search+payoutRoutes[key]);}
+};
+function payoutsPage(){
+  return `<div class="heading"><div><p class="date">Financeiro · ${esc(state.unit.name)}</p><h1>${moduleTitle('repasses')}</h1></div>
+    <label class="agenda-date"><span id="payout-date-label">${payoutView.tab==='indicators'?'Mês final':'Competência'}</span> <input type="month" min="2000-01" max="2099-12" id="payout-month" value="${payoutMonth}"></label></div>
+    <div id="payout-rows" aria-live="polite"><p class="empty">Consultando repasses…</p></div>`;
+}
+async function loadPayouts(){
+  const panel=$('#payout-rows');
+  try{
+    const {showPayouts}=await import('./payouts.js');
+    if(panel.isConnected)await showPayouts(panel,{api,unit:state.unit,month:payoutMonth,esc,money,shortDate,modal,dialog,submit,notice,reaisToCents,providerTag,view:payoutView});
+  }catch(err){if(panel.isConnected)panel.innerHTML='<p class="empty" role="alert">Não foi possível abrir os repasses. Atualize a página.</p>';}
+}
+let accessTimer;
 function render() {
+  clearTimeout(pixTimer);
+  clearTimeout(accessTimer);
   if(state.account?.superadmin){platformPanel();return;}
+  const access=state.entitlement;
+  if(access?.status==='trial'){
+    const delay=Math.min(86400000,Math.max(500,access.end-Date.now()+100));
+    accessTimer=setTimeout(()=>refresh(true).catch(()=>notice('Atualize o painel para conferir o acesso.')),delay);
+  }
+  const progress=state.subscription?.onboarding;
+  if(progress&&(!progress.checkout_at||location.hash==='#cadastro/plano')&&!new URLSearchParams(location.search).has('equipe')){
+    history.replaceState(null,'','/#cadastro/plano');
+    signupFlow.selection(progress,state.account.customerName,state.subscription.checkout);
+    return;
+  }
+  if(progress?.checkout_at&&page==='home')page=state.subscription.checkout?'checkout':'subscription';
+  const setup=state.subscription?.setup;
+  if(setup?.provider&&!new URLSearchParams(location.search).has('equipe')){
+    page='home';
+    history.replaceState(null,'','/#cadastro/'+setup.provider.toLowerCase());
+    signupFlow.connection(state,setup);
+    return;
+  }
+  if(['#cadastro/totalpass','#cadastro/wellhub'].includes(location.hash))history.replaceState(null,'','/');
+  if(access?.blocked&&state.subscription&&!['account','subscription','invoices','checkout'].includes(page))page='subscription';
+  if(progress?.checkout_at||access?.blocked)history.replaceState(null,'','/'+pageHash[page]);
+  if((originFilter==='Particular' && (page==='calendar'||!hasModule('plans'))) || (page==='home' && !hasModule('link')))originFilter='all';
   const pages={home:pageNames.home};
   for(const key of Object.keys(pageNames)){
     const m=state.modules.find(item=>item.key===key);
-    if(m)pages[key]=m.name;
+    if(m)pages[key]=key==='repasses'?'Financeiro':m.name;
   }
   const accountSection=(page==='account' && state.account) || (state.subscription && ['subscription','invoices'].includes(page));
-  if(!Object.hasOwn(pages,page) && !accountSection && !(page==='checkout' && state.subscription?.checkout)){page='home';history.replaceState(null,'',location.pathname+location.search);}
+  if(!Object.hasOwn(pages,page) && !accountSection && !(page==='history' && hasModule('link')) && !(page==='checkout' && state.subscription?.checkout)){page='home';history.replaceState(null,'',location.pathname+location.search);}
   const unitOptions=state.units.map(u=>`<option value="${u.id}" ${u.id===unit?'selected':''}>${esc(u.name)}</option>`).join('');
-  app.innerHTML=`<div class="layout"><aside class="rail">${brand}<nav class="nav" aria-label="Navegação principal">${Object.entries(pages).map(([key,label])=>`<button data-page="${key}" class="${page===key?'active':''}" ${page===key?'aria-current="page"':''}>${icon(state.modules.find(m=>m.key===key)?.icon??(key==='subscription'?'plans':key))}${esc(label)}</button>`).join('')}</nav>${state.account?`<a class="railfoot account-entry" href="#minha-conta" ${accountSection?'aria-current="location"':''}><span class="avatar">${icon('users')}</span><span><strong>${esc(state.subscription?state.account.customerName:state.account.name)}</strong><small>Minha conta</small></span></a>`:`<div class="railfoot"><span class="avatar">${icon('users')}</span><div>Recepção<small>${roleNames[state.role]}</small></div></div>`}</aside>
-  <main class="main"><header class="top"><label class="unit">${icon('pin')}<select id="unit" aria-label="Selecionar unidade">${unitOptions}${state.account?.customer?'<option value="add">＋ Adicionar unidade</option>':''}</select></label><div class="tools">${state.account?btn('account','Minha conta','small'):'<span class="demo"><i></i>Demonstração</span>'+btn('login','Entrar','small')}</div></header><div class="content">${page==='home'?dashboard():page==='calendar'?agendaPage():page==='users'?students():page==='plans'?plansPage():page==='ranking'?rankingPage():accountSection?accountPage():page==='checkout'?'<section id="billing-checkout" aria-live="polite">Carregando…</section>':connections()}</div></main></div>`;
+  app.innerHTML=`<div class="layout"><aside class="rail">${brand}<nav class="nav" aria-label="Navegação principal">${Object.entries(pages).map(([key,label])=>`<button data-page="${key}" class="${(page===key || (key==='home' && page==='history'))?'active':''}" ${page===key?'aria-current="page"':''}>${icon(state.modules.find(m=>m.key===key)?.icon??(key==='subscription'?'plans':key))}${esc(label)}</button>`).join('')}</nav>${state.account?`<a class="railfoot account-entry" href="#minha-conta" ${accountSection?'aria-current="location"':''}><span class="avatar">${icon('users')}</span><span><strong>${esc(state.subscription?state.account.customerName:state.account.name)}</strong><small>Minha conta</small></span></a>`:`<div class="railfoot"><span class="avatar">${icon('users')}</span><div>Recepção<small>${roleNames[state.role]}</small></div></div>`}</aside>
+  <main class="main"><header class="top"><label class="unit">${icon('pin')}<select id="unit" aria-label="Selecionar unidade">${unitOptions}${state.account?.customer&&!access?.blocked?'<option value="add">＋ Adicionar unidade</option>':''}</select></label><div class="tools">${state.account?btn('account','Minha conta','small'):'<span class="demo"><i></i>Demonstração</span>'+btn('login','Entrar','small')}</div></header><div class="content">${page==='history'?'<div id="checkin-history"></div>':page==='home'?dashboard():page==='calendar'?agendaPage():page==='users'?students():page==='plans'?plansPage():page==='ranking'?rankingPage():page==='repasses'?payoutsPage():accountSection?accountPage():page==='checkout'?'<section id="billing-checkout" aria-live="polite">Carregando…</section>':connections()}</div></main></div>`;
+  if(page==='home'&&state.subscription?.firstHomePending){
+    const subscription=state.subscription;
+    api('first-home',{unit}).then(()=>{subscription.firstHomePending=undefined;}).catch(()=>{ /* retry on next refresh */ });
+  }
   if(page==='calendar')loadAgenda();
+  if(page==='history')showHistory($('#checkin-history'),{unit:state.unit,role:state.role,api,esc,providerTag,modal,dialog,notice,filters:historyFilters});
+  if(page==='repasses')loadPayouts();
   if(page==='invoices')openInvoiceList(false);
   if(page==='checkout')loadCheckout($('#billing-checkout'));
 }
@@ -887,8 +1158,11 @@ function modal(title,content) {
 }
 function form(inner,submit) {return `<form>${inner}<p class="error" role="alert"></p><button class="btn primary" type="submit">${submit}</button></form>`;}
 function landing(signedIn=false) {
+  clearTimeout(accessTimer);
   state=null;
   showLanding(app,{brand,icon,avatar,esc,money,signedIn});
+  if(!signedIn&&location.hash.split('/')[0]==='#cadastro')
+    beginSignup().catch(()=>notice('Não foi possível consultar os planos. Tente novamente.'));
 }
 async function refresh(force=false) {
   const ticket=++version;
@@ -902,10 +1176,16 @@ async function refresh(force=false) {
     return;
   }
   if(ticket!==version)return;
+  if(state?.unit?.id!==data.unit?.id){originFilter='all';historyFilters={};}
   const params=new URLSearchParams(location.search);
   if(!params.has('equipe') && (params.has('inicio') || (!data.account && !params.has('demo') && page==='home' && location.hash!=='#turno'))){
     landing(Boolean(data.account));
     return;
+  }
+  if(data.entitlement?.blocked&&!state?.entitlement?.blocked&&dialog.open)dialog.close();
+  if(data.entitlement?.status==='sandbox'&&(state?.subscription?.onboarding?.checkout_at||state?.entitlement?.blocked)&&page==='checkout'){
+    page='home';history.replaceState(null,'','/');
+    notice('Pagamento de teste confirmado. Acesso liberado.');
   }
   const changed=JSON.stringify(state)!==JSON.stringify(data);
   state=data;unit=data.unit?.id ?? null;if(force||changed)render();
@@ -939,7 +1219,7 @@ function openCourt() {
     const active = s && source.value && (usePrivate() ? s.plan_active : channel()?.ready ? !!pendingVisit(s) : channel()?.enabled);
     f.querySelector('button[type=submit]').disabled = !active;
     let message = 'Escolha um aluno para registrar a chegada.';
-    if (!options.childElementCount) message = 'Nenhum aluno encontrado. Você pode simular uma primeira visita.';
+    if (!options.childElementCount) message = hasModule('link')?'Nenhum aluno encontrado. Você pode simular uma primeira visita.':'Nenhum aluno ativo encontrado.';
     if (s && usePrivate() && !s.plan) message='Vincule um plano particular na aba Planos.';
     else if (s && usePrivate() && s.kind==='monthly') message=`${s.plan_name} · ${s.plan_active?'Mensal ativo':'Mensal vencido'}. Renovação em ${shortDate(s.ends)}.`;
     else if (s && usePrivate()) {
@@ -979,13 +1259,38 @@ function openCourt() {
 }
 document.addEventListener('click',async e=>{
   const b=e.target.closest('button'); if (!b)return;
-  if (b.dataset.page){page=b.dataset.page;search='';history.replaceState(null,'',location.pathname+location.search+pageHash[page]);render();return;}
+  if (b.dataset.page){
+    page=b.dataset.page;search='';
+    history.replaceState(null,'',location.pathname+location.search+(page==='repasses'?payoutRoutes.indicators:pageHash[page]));render();return;
+  }
+  if (b.dataset.origin){
+    originFilter=b.dataset.origin;render();
+    if(e.detail===0)app.querySelector('.origin-switch [aria-pressed=true]')?.focus({preventScroll:true});
+    return;
+  }
   if (b.dataset.filter){filter=b.dataset.filter;render();return;}
   const [action,arg]=(b.dataset.action||'').split(':');
   if(!action)return;
   try{
+    if(action==='signup'&&!state&&!token&&!new URLSearchParams(location.search).has('equipe')&&['localhost','127.0.0.1'].includes(location.hostname)){
+      if(dialog.open)dialog.close();
+      const cycle=b.closest('article')?.querySelector('[data-cycle][aria-pressed=true]')?.dataset.cycle;
+      const hash=b.dataset.offer&&cycle?'#cadastro/'+b.dataset.offer+'/'+cycle:'#cadastro';
+      if(location.hash===hash)await beginSignup();
+      else location.hash=hash;
+      return;
+    }
     if(['login','signup','recover'].includes(action)){authDialog(action,new URLSearchParams(location.search).get('equipe')||'');return;}
     if(action==='account'){location.hash=pageHash.account;return;}
+    if(action==='hide-guide'||action==='show-guide'){
+      const selected=unit,show=action==='show-guide';
+      b.disabled=true;
+      await mutate('home-guide',{unit:selected,show});
+      if(selected!==unit)return;
+      if(show){page='home';history.replaceState(null,'','/');render();window.scrollTo(0,0);}
+      notice(show?'Orientações reativadas.':'Você pode reativar as orientações em Minha conta.');
+      return;
+    }
     if(action==='reload-directory'){render();return;}
     if(action==='choose-billing'){page='checkout';history.replaceState(null,'',pageHash.checkout);render();return;}
     if(action==='go-platform-plans'){dialog.close();location.hash='planos-saas';return;}
@@ -999,6 +1304,12 @@ document.addEventListener('click',async e=>{
     if(['edit-customer','customer-add-unit','customer-edit-unit'].includes(action)){manageCustomer(action,arg);return;}
     if(action==='team'){teamDialog();return;}
     if(action==='setup'){setupDialog(arg);return;}
+    if(action==='history'){
+      historyFilters=['TotalPass','Wellhub'].includes(originFilter) && page==='home'?{provider:originFilter}:{};
+      location.hash=pageHash.history;return;
+    }
+    if(action==='open-visits'){originFilter=arg;filter='all';page='home';history.replaceState(null,'',location.pathname+location.search);render();return;}
+    if(action==='booking-visit'){bookingVisitDialog(agendaRows[Number(arg)]);return;}
     if(action==='agenda-refresh'){await loadAgenda();return;}
     if(action==='agenda-connect'){bookingDialog(arg);return;}
     if(action==='acceptteam'){
@@ -1098,6 +1409,11 @@ document.addEventListener('change',async e=>{if(e.target.name==='provider' && e.
     const label=e.target.form.querySelector('.member-field'), input=label.querySelector('input');
     label.hidden=e.target.value==='Particular';input.disabled=label.hidden;input.required=!label.hidden;
   }
+  if(e.target.id==='payout-month'){
+    if(/^20\d{2}-(0[1-9]|1[0-2])$/.test(e.target.value)){payoutMonth=e.target.value;render();}
+    else e.target.value=payoutMonth;
+    return;
+  }
   if(e.target.id==='rank-month'){
     if(e.target.value && e.target.validity.valid){rankMonth=e.target.value;render();}
     return;
@@ -1127,7 +1443,7 @@ async function init(){
     else authDialog('signup',invitation);
   }
   setInterval(()=>{
-    if(!state || document.hidden || dialog.open || app.inert)return;
+    if(!state || document.hidden || dialog.open || app.inert || app.querySelector('.join-flow'))return;
     if(page==='calendar')loadAgenda();
     if(!state.account?.superadmin && !app.contains(document.activeElement))refresh(page==='home' || page==='ranking').catch(()=>notice('Sem conexão com o painel.'));
   },15000);

@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import {assignTestPlan} from '../test-support/customer-plan.mjs';
+import {openDatabase} from '../database.mjs';
 import assert from 'node:assert/strict';
 import {spawn, execFile} from 'node:child_process';
 import {once} from 'node:events';
@@ -40,7 +41,12 @@ test('turno fictício da JV com professor e recepção, seguido de recuperação
   const app=await start(original);servers.push(app);
   const password='senha-ficticia-do-turno';
   const owner=await app.call('auth/signup',{name:'Responsável do piloto',unitName:'JV Futevolei · Ensaio',email:'coord@example.test',password});
-  assignTestPlan(original,'coord@example.test');
+  const pilotPlan=assignTestPlan(original,'coord@example.test');
+  const store=openDatabase(original);
+  try{
+    store.run("UPDATE platform_modules SET enabled=1 WHERE key='repasses'");
+    store.run("INSERT INTO platform_plan_modules VALUES(?,'repasses')",pilotPlan);
+  }finally{store.db.close();}
   for(const module of ['plans','ranking']){
     await app.call('module-extra',{module,action:'subscribe',price_cents:0},owner.cookie);
   }
@@ -80,6 +86,17 @@ test('turno fictício da JV com professor e recepção, seguido de recuperação
   const rank=Object.values(end.ranking).flat();
   assert.equal(rank.length,2);assert.ok(rank.every(r=>r.position===1 && r.count===1));
 
+  const indicatorPath='repasses/indicadores?month=2025-03&span=3';
+  const bankPath='repasses/conciliacao';
+  const statementPath='repasses/demonstrativos';
+  const scope={provider:'Wellhub',month:'2025-03'};
+  const report={...scope,date:'2025-04-02',visits:4,basis:'net',amount:6000,origin:'total',revision:0};
+  const preview=await app.call(statementPath,report,owner.cookie);
+  await app.call(statementPath,{...report,confirmation:preview.data.token},owner.cookie);
+  await app.call(bankPath,{...scope,action:'deposit',date:report.date,reference:'Crédito JV',cents:4000,
+    splits:[{month:scope.month,cents:4000}]},owner.cookie);
+  const snapshot=(await app.call(indicatorPath,null,owner.cookie)).data;
+  assert.equal(snapshot.totals.outstanding,2000);
   const database=(...args)=>exec(process.execPath,['scripts/banco.mjs',...args],{cwd,env:{...env,PISTA_DATA_DIR:original}});
   await database('backup',backup);
   await assert.rejects(database('backup',backup),/destino já existe/i);
@@ -89,6 +106,8 @@ test('turno fictício da JV com professor e recepção, seguido de recuperação
   await assert.rejects(database('restore',corrupt,restored));
   await database('restore',backup,restored);
   const copy=await start(restored);servers.push(copy);
+  const ownerLogin=await copy.call('auth/login',{email:'coord@example.test',password});
+  assert.deepEqual((await copy.call(indicatorPath,null,ownerLogin.cookie)).data,snapshot);
   const login=await copy.call('auth/login',{email:'desk@example.test',password});
   const saved=(await copy.call('state',undefined,login.cookie)).data;
   for (const key of ['unit','role','plans','students','visits','ranking']) assert.deepEqual(saved[key],end[key],key);

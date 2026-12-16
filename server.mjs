@@ -1,10 +1,19 @@
 import { setupAccounts } from './accounts.mjs';
+import { setupOnboarding } from './onboarding.mjs';
 import { setupPlans } from './plans.mjs';
 import { setupPlatformPlans } from './platform-plans.mjs';
 import { setupModules } from './platform-modules.mjs';
 import { setupBilling } from './billing.mjs';
 import { forecast } from './forecast.mjs';
 import { setupLedger } from './ledger.mjs';
+import { setupHistory, exportHistory, visitStatus } from './history.mjs';
+import { setupPayouts } from './payouts.mjs';
+import { setupStatements } from './statements.mjs';
+import { setupReconciliation, reconciliationCSV } from './reconciliation.mjs';
+import { payoutIndicators, exampleIndicators } from './payout-indicators.mjs';
+import { importControl, setImportControl } from './operator-imports.mjs';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { listInvoices } from './invoices.mjs';
 import { setupIntegrations } from './integrations.mjs';
 import { setupBookings } from './bookings.mjs';
@@ -22,6 +31,8 @@ import { readFile } from 'node:fs/promises';
 dns.setDefaultResultOrder('ipv4first');
 
 const publicOrigin=process.env.PISTA_PUBLIC_ORIGIN;
+const pauseSignups=process.env.FITHOOK_PAUSE_SIGNUPS==='1';
+const pausedMessage='Novas contratações estão pausadas. Quem já tem conta pode entrar normalmente.';
 const proxyMode = process.env.FITHOOK_HTTPS_PROXY === '1';
 let tls;
 if (proxyMode || publicOrigin || process.env.PISTA_TLS_CERT_FILE || process.env.PISTA_TLS_KEY_FILE) {
@@ -50,21 +61,27 @@ function field(value, max = 80) {
 }
 const shared = {db,one,query,run,field,reject,transaction,createUnit};
 const platformPlans=setupPlatformPlans(shared);
-const modules=setupModules(shared);
-const billing=setupBilling(shared);
+const modules=setupModules(shared,customer=>onboarding.access(customer)?.blocked);
+const onboarding=setupOnboarding(shared,platformPlans,modules,!publicOrigin&&process.env.NODE_ENV!=='production');
+const billing=setupBilling({...shared,onboarding});
 const ledger=setupLedger(shared,billing.statementPage);
+const history=setupHistory(shared);
+const payouts=setupPayouts(shared);
 setInterval(()=>billing.reconcile().catch(()=>console.error('Falha na conciliação de pagamentos de teste.')),15000).unref();
-const accounts = setupAccounts(shared,Boolean(publicOrigin));
+const accounts = setupAccounts(shared,Boolean(publicOrigin),onboarding.start);
 const operators = setupIntegrations({...shared,requireModule:modules.requireModule});
 const bookings = setupBookings({...shared,requireModule:modules.requireModule});
 const gyms=gymSettings(shared,process.env);
+const statements=setupStatements(shared,unit=>process.env.PISTA_WELLHUB_ENV==='production'?gyms.get(unit):undefined);
+const reconciliation=setupReconciliation(shared,payouts,statements);
 setInterval(()=>bookings.fetchDetails().catch(()=>console.error('Falha ao consultar detalhes das reservas.')),5000).unref();
 const plans = setupPlans(shared);
 const featureRoutes={
-  calendar:['bookings','booking-connect'],
+  calendar:['bookings','booking-connect','booking-visit'],
+  repasses:['repasses','repasses/demonstrativos','repasses/conciliacao','repasses/indicadores'],
   users:['students','student-edit','student-pause','student-delete','student-link','enrollment'],
   plans:['plans','assign-plan','private-presence','reverse-presence'],
-  link:['connect-operator','connection','simulate','presence']
+  link:['connect-operator','signup-connection','connection','simulate','presence','history','history.csv','history/import']
 };
 function providerOf(value) {
   if (!providers.includes(value)) reject(400, 'Operadora inválida.');
@@ -129,27 +146,25 @@ function changeStudent(unit,body,action) {
   run('DELETE FROM student_links WHERE student=?',s.id);
   run("UPDATE students SET status='deleted',name='Aluno excluído',whatsapp='',provider='Particular',member=?,revision=revision+1 WHERE id=?",anonymous,s.id);
 }
+function unitConnections(unit,role){
+  return query('SELECT provider,enabled FROM connections WHERE unit=? ORDER BY provider',unit.id)
+    .map(c=>({...c,...(role==='demo'?{ready:false,configured:false,sandbox:false}:operators.info(unit.id,c.provider,role==='admin'))}));
+}
 function state(unit, units, account, role) {
   const customer=modules.owner(unit.id), catalog=modules.forCustomer(customer);
+  const entitlement=onboarding.access(customer);
   const has=key=>modules.available(catalog,key);
   const canManage=customer!==null && account?.id===customer && !!account.customer;
-  const connections = query('SELECT provider,enabled FROM connections WHERE unit=? ORDER BY provider',unit.id)
-    .map(c=>({...c,...(role==='demo'?{ready:false,configured:false,sandbox:false}:operators.info(unit.id,c.provider,role==='admin'))}));
-  const visits = query(`SELECT v.*,e.outcome,e.expires,e.environment,s.id AS student_id,s.status AS student_status,s.name,r.at AS reversed_at,r.reason AS reversal_reason FROM visits v
+  const connections=unitConnections(unit,role);
+  const visits = entitlement?.blocked?[]:query(`SELECT v.*,e.outcome,e.expires,e.environment,s.id AS student_id,s.status AS student_status,s.name,r.at AS reversed_at,r.reason AS reversal_reason FROM visits v
     LEFT JOIN operator_events e ON e.visit=v.id
     LEFT JOIN visit_reversals r ON r.visit=v.id
     LEFT JOIN lesson_uses l ON l.visit=v.id LEFT JOIN sales a ON a.id=l.sale
     LEFT JOIN student_links k ON k.unit=v.unit AND k.provider=v.provider AND k.member=v.member
     LEFT JOIN students s ON s.unit=v.unit AND s.id=COALESCE(v.former_student,a.student,k.student)
     WHERE v.unit=? ORDER BY at DESC,id DESC`,unit.id).map(v => {
-    const expired = v.outcome ? Date.now()>=v.expires : Date.now() - v.at >= (v.provider === 'TotalPass' ? 90 : 20) * 60000;
-    const enabled = connections.some(c => c.provider === v.provider && (v.outcome ? c.ready : c.enabled));
-    const status = v.reversed_at ? 'reversed' : v.confirmed ? 'confirmed' : v.outcome==='review' ? 'review' : v.outcome==='sending' ? 'sending' : expired ? 'expired' : !enabled ? 'paused' : !v.name ? 'registration' : !v.presence ? 'presence' : 'pending';
-    if(!v.confirmed && !v.reversed_at && !['review','sending'].includes(v.outcome)){
-      if(v.student_status==='deleted')return {...v,status:'student_deleted'};
-      if(v.student_status==='paused' && !expired)return {...v,status:'student_paused'};
-    }
-    return {...v,status};
+    const enabled = connections.some(c => c.provider === v.provider && (v.outcome ? c.ready && c.environment===v.environment : c.enabled));
+    return {...v,status:visitStatus(v,enabled)};
   });
   const students=has('plans')?plans.listStudents(unit.id):has('users') || has('link')?
     query("SELECT id,name,provider,member,whatsapp,status,revision FROM students WHERE unit=? AND status!='deleted' ORDER BY name",unit.id):[];
@@ -158,9 +173,12 @@ function state(unit, units, account, role) {
   for (const {student,provider,member} of students.length?query('SELECT student,provider,member FROM student_links WHERE unit=? ORDER BY provider',unit.id):[]) {
     byId.get(student)?.links.push({provider,member});
   }
-  return {unit:{...unit,enrollment:has('users')?unit.enrollment:0},units,account,role,
-    modules:catalog.filter(m=>has(m.key)).map(({key,name,icon})=>({key,name,icon})),
-    subscription:canManage?{assignment:platformPlans.assigned(customer),checkout:billing.enabled(customer),billingRevision:billing.revision(customer),
+  return {unit:{...unit,enrollment:has('users')?unit.enrollment:0},units,account,role,entitlement,
+    modules:catalog.filter(m=>has(m.key) && (m.key!=='repasses'||role==='admin')).map(({key,name,icon})=>({key,name,icon})),
+    subscription:canManage?{assignment:platformPlans.assigned(customer),onboarding:onboarding.progress(customer),checkout:billing.enabled(customer),billingRevision:billing.revision(customer),
+      setup:has('link')?onboarding.connections(customer,unit.id):null,
+      homeGuide:entitlement&&!entitlement.blocked?onboarding.homeGuide(customer,unit.id):null,
+      firstHomePending:entitlement&&!entitlement.blocked&&onboarding.needsFirstHome(customer)||undefined,
       catalog:catalog.filter(m=>m.enabled || m.extra_cents!==null)}:null,
     connections:has('link')?connections:[],visits,students,ranking:has('ranking')?monthlyRanking(visits):{},
     plans:has('plans')?query('SELECT * FROM plans WHERE unit=? ORDER BY name',unit.id):[]};
@@ -171,15 +189,24 @@ async function readRaw(req,limit=8192) {
   for await (const chunk of req) { size+=chunk.length; if (size>limit) reject(413,'Dados muito longos.'); chunks.push(chunk); }
   return Buffer.concat(chunks);
 }
-async function readBody(req) {
-  const body=await readRaw(req);
+async function readBody(req,limit) {
+  const body=await readRaw(req,limit);
   try { const value = JSON.parse(body); if (value && typeof value==='object' && !Array.isArray(value)) return value; }
   catch { /* handled below */ }
   reject(400,'Dados inválidos.');
 }
 const files = {
+  '/onboarding.js':['onboarding.js','text/javascript'],
+  '/first-access.js':['first-access.js','text/javascript'],
+  '/history.js':['history.js','text/javascript'],
+  '/payouts.js':['payouts.js','text/javascript'],
+  '/statements.js':['statements.js','text/javascript'],
+  '/reconciliation.js':['reconciliation.js','text/javascript'],
+  '/payout-indicators.js':['payout-indicators.js','text/javascript'],
   '/landing.js':['landing.js','text/javascript'],
   '/landing.css':['landing.css','text/css'],
+  '/totalpass.svg':['totalpass.svg','image/svg+xml'],
+  '/wellhub.svg':['wellhub.svg','image/svg+xml'],
   '/dm-sans.woff2':['dm-sans.woff2','font/woff2'],
   '/dm-sans-license.txt':['dm-sans-license.txt','text/plain'],
   '/futevolei.webp':['futevolei.webp','image/webp'],
@@ -225,8 +252,10 @@ async function handle(req,res) {
     if (!['GET','POST'].includes(req.method)) reject(405,'Método inválido.');
     const post = req.method === 'POST';
     if (post && (req.headers.origin && req.headers.origin !== base || req.headers['content-type']?.split(';')[0] !== 'application/json')) reject(403,'Origem inválida.');
-    const body = post ? await readBody(req) : {};
+    const isStatement=url.pathname==='/api/repasses/demonstrativos';
+    const body = post ? await readBody(req,url.pathname==='/api/history/import'||isStatement?900*1024:8192) : {};
     if (post && url.pathname.startsWith('/api/auth/')) {
+      if(pauseSignups&&url.pathname==='/api/auth/signup'&&!body.code)reject(409,pausedMessage);
       return json(200,accounts.auth(url.pathname.slice(10),body,req,res));
     }
     if (url.pathname === '/api/invite') {
@@ -237,11 +266,7 @@ async function handle(req,res) {
       return json(200,{name:unit.name,enrollment:!!unit.enrollment});
     }
     if(!post && url.pathname==='/api/public/plans'){
-      const enabled=new Map(modules.list().filter(m=>m.enabled).map(m=>[m.key,m.name]));
-      const plans=platformPlans.list().map(({name,monthly_cents,annual_cents,trial_days,modules})=>({
-        name,monthly_cents,annual_cents,trial_days,modules:modules.filter(key=>enabled.has(key)).map(key=>enabled.get(key))
-      }));
-      return json(200,{plans});
+      return json(200,{plans:onboarding.catalog(),onboarding:onboarding.enabled||undefined,paused:pauseSignups||undefined});
     }
     const account=accounts.accountFor(req);
     if (publicOrigin && !account) reject(401,'Entre para acessar o painel da sua unidade.');
@@ -260,10 +285,15 @@ async function handle(req,res) {
       accounts.requirePlatform(account);
       return json(200,listInvoices(shared,null,url.searchParams));
     }
+    if(url.pathname==='/api/admin/payments/master'){
+      accounts.requirePlatform(account);
+      if(!post)reject(405,'Use POST para regenerar a chave.');
+      return json(200,billing.rotateMaster(url.origin));
+    }
     if(billingSettings){
       accounts.requirePlatform(account);
       const env=billingSettings[1];
-      return json(200,post?await billing.sync(env,body,account.id):billing.settings(env));
+      return json(200,post?await billing.sync(env,body,account.id,url.origin):billing.settings(env,url.origin));
     }
     if (!post && url.pathname==='/api/admin/units') return json(200,{units:accounts.directory(account)});
     const planRoute=url.pathname.match(/^\/api\/admin\/plans(?:\/([1-9]\d*)(\/delete)?)?$/);
@@ -275,7 +305,8 @@ async function handle(req,res) {
         return json(200,{ok:true});
       }
       if(post)return json(200,{id:platformPlans.save(planRoute[1]?Number(planRoute[1]):null,body)});
-      if(!planRoute[1])return json(200,{plans:platformPlans.list(),modules:modules.list()});
+      if(!planRoute[1])return json(200,{plans:platformPlans.list(),modules:modules.list(),
+        pilot:onboarding.enabled&&url.searchParams.get('pilot')==='1'?{...onboarding.pilotSummary(),paused:pauseSignups}:undefined});
       reject(404,'Endereço inexistente.');
     }
     if(!post && url.pathname==='/api/admin/modules'){
@@ -338,6 +369,7 @@ async function handle(req,res) {
       return json(200,{account,role:'platform',unit:null,units:accounts.visibleUnits(account)});
     }
     if (post && url.pathname==='/api/units') {
+      if(account&&onboarding.access(account.id)?.blocked)reject(403,'Regularize o plano antes de adicionar unidades.');
       const id=accounts.addUnit(account,body);
       return json(200,state(unitById(id),accounts.visibleUnits(account),account,'admin'));
     }
@@ -346,6 +378,15 @@ async function handle(req,res) {
     const access=units.find(u=>u.id===selected);
     if (!access) reject(403,'Você não tem acesso a esta unidade.');
     const unit=unitById(access.id), role=access.role || 'demo';
+    if(post&&['/api/signup-preference','/api/signup-confirm'].includes(url.pathname)){
+      if(!account?.customer||account.id!==modules.owner(unit.id)||role!=='admin')
+        reject(403,'Somente o titular pode escolher um plano.');
+      if(url.pathname==='/api/signup-confirm'){
+        if(pauseSignups)reject(409,pausedMessage);
+        return json(200,onboarding.confirm(account.id,body,billing.enabled(account.id)));
+      }
+      return json(200,onboarding.save(account.id,body));
+    }
     if(url.pathname.startsWith('/api/billing/')){
       if(!account?.customer || account.id!==modules.owner(unit.id))reject(403,'Somente o titular pode acessar pagamentos.');
       const customer=account.id;
@@ -353,6 +394,7 @@ async function handle(req,res) {
       if(!post && url.pathname==='/api/billing/plans')return json(200,{offers:billing.offers(customer)});
       if(!post && url.pathname==='/api/billing/status')return json(200,{order:await billing.status(customer)});
       if(post && url.pathname==='/api/billing/checkout'){
+        if(pauseSignups&&!platformPlans.assigned(customer)&&!billing.hasOrder(customer))reject(409,pausedMessage);
         const peer=req.socket.remoteAddress?.replace(/^::ffff:/,'');
         const ip=proxyMode?(peer===process.env.FITHOOK_BILLING_PROXY_IP?req.headers['x-real-ip']:null):peer;
         return json(200,{order:await billing.checkout(customer,body,ip)});
@@ -363,6 +405,8 @@ async function handle(req,res) {
       }
       reject(404,'Endereço inexistente.');
     }
+    if(url.pathname!=='/api/state'&&onboarding.access(modules.owner(unit.id))?.blocked)
+      reject(403,'O acesso operacional terminou. Consulte Minha conta → Planos.');
     for(const [key,paths] of Object.entries(featureRoutes)){
       if(paths.includes(url.pathname.slice(5)))modules.requireModule(unit.id,key);
     }
@@ -370,6 +414,65 @@ async function handle(req,res) {
       if(!account?.customer || account.id!==modules.owner(unit.id))reject(403,'Somente o titular pode alterar o plano da conta.');
       modules.changeExtra(account.id,body);
       return json(200,state(unit,units,account,role));
+    }
+    if(!post && (url.pathname==='/api/history'||url.pathname==='/api/history.csv')){
+      const download=url.pathname==='/api/history.csv';
+      if(download && !['admin','demo'].includes(role))reject(403,'A exportação exige o administrador da unidade.');
+      const data=history.list(unit.id,url.searchParams,unitConnections(unit,role),download);
+      if(!download)return json(200,data);
+      res.writeHead(200,{'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="check-ins-'+unit.id+'.csv"','Cache-Control':'no-store'});
+      await pipeline(Readable.from(exportHistory(data)),res);
+      return;
+    }
+    if(post && url.pathname==='/api/history/import'){
+      if(role!=='admin'||!account)reject(403,'A importação exige o administrador da unidade.');
+      return json(200,history.importFile(unit.id,account.id,body));
+    }
+    if(url.pathname==='/api/repasses/indicadores'){
+      if(role!=='admin'||!account)reject(403,'Somente o administrador da unidade pode consultar indicadores de repasses.');
+      if(url.searchParams.has('example')){
+        if(post||publicOrigin||process.env.NODE_ENV==='production')reject(404,'Exemplo disponível apenas no piloto local.');
+        return json(200,exampleIndicators(url.searchParams));
+      }
+      if(post)return json(200,setImportControl(shared,unit.id,account.id,body));
+      const dashboard=payoutIndicators(reconciliation,unit.id,url.searchParams);
+      dashboard.exampleAvailable=!publicOrigin&&process.env.NODE_ENV!=='production';
+      for(const group of dashboard.groups)group.imports=importControl(one,unit.id,group.provider);
+      return json(200,dashboard);
+    }
+    if(url.pathname==='/api/repasses/conciliacao'){
+      if(role!=='admin'||!account)reject(403,'Somente o administrador da unidade pode conciliar repasses.');
+      if(post)return json(200,reconciliation.save(unit.id,account.id,body));
+      const report=reconciliation.report(unit.id,url.searchParams.get('month'));
+      const kind=url.searchParams.get('csv');
+      if(!kind)return json(200,report);
+      const csv=reconciliationCSV(unit,report,kind);
+      res.writeHead(200,{'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="'+kind+'-'+unit.id+'-'+report.month+'.csv"','Cache-Control':'no-store'});
+      return res.end(csv);
+    }
+    if(isStatement){
+      if(role!=='admin'||!account)reject(403,'Somente o administrador da unidade pode consultar demonstrativos.');
+      if(post&&body.action==='inspect')return json(200,await statements.inspect(unit.id,body));
+      if(post&&body.action!=null)reject(400,'Ação inválida para demonstrativos.');
+      if(post)return json(200,await statements.record(unit,account.id,body));
+      const id=url.searchParams.get('id');
+      if(id)return json(200,statements.detail(unit.id,Number(id)));
+      const month=url.searchParams.get('month');
+      return json(200,{...statements.list(unit.id,month),excelPaused:importControl(one,unit.id,'Wellhub').paused});
+    }
+    if(url.pathname==='/api/repasses'){
+      if(role!=='admin'||!account)reject(403,'Somente o administrador da unidade pode consultar repasses.');
+      if(!post)return json(200,payouts.report(unit.id,url.searchParams.get('month')));
+      if(body.action==='contract')return json(200,payouts.save(unit.id,account.id,body));
+      if(body.action==='adjust')return json(200,payouts.adjust(unit.id,account.id,body));
+      if(body.action==='review')return json(200,payouts.review(unit.id,account.id,body));
+      reject(400,'Ação de repasses inválida.');
+    }
+    if(url.pathname==='/api/booking-visit' && post){
+      if(!account || !['admin','teacher','desk'].includes(role))reject(403,'Entre na conta da unidade.');
+      modules.requireModule(unit.id,'link');
+      bookings.linkVisit(unit.id,account.id,body);
+      return json(200,{ok:true});
     }
     if (url.pathname==='/api/bookings' && !post) {
       const day=url.searchParams.get('from') || pilotDate.format(Date.now());
@@ -405,6 +508,28 @@ async function handle(req,res) {
     const snapshot=()=>state(unitById(unit.id),units,account||null,role);
     if (!post && url.pathname === '/api/state') return json(200,snapshot());
     if (!post) reject(404,'Página inexistente.');
+    if(url.pathname==='/api/first-home'){
+      if(role!=='admin'||!account?.customer||account.id!==modules.owner(unit.id)||body.unit!==unit.id)
+        reject(403,'Somente o titular pode registrar o primeiro acesso.');
+      onboarding.recordHome(account.id,unit.id);
+      return json(200,{ok:true});
+    }
+    if(url.pathname==='/api/home-guide'){
+      if(role!=='admin'||!account?.customer||body.unit!==unit.id)
+        reject(403,'Somente o titular pode ajustar as orientações da unidade selecionada.');
+      onboarding.setHomeGuide(account.id,unit.id,body.show);
+      return json(200,snapshot());
+    }
+    if(url.pathname==='/api/signup-connection'||(url.pathname==='/api/connect-operator'&&body.signupUnit!=null)){
+      if(role!=='admin'||!account?.customer||account.id!==modules.owner(unit.id)||body.signupUnit!==unit.id)
+        reject(403,'Somente o titular pode concluir esta configuração na unidade selecionada.');
+      const provider=providerOf(body.provider);
+      if(url.pathname==='/api/signup-connection'){
+        onboarding.advance(account.id,unit.id,provider,body.action,operators.info(unit.id,provider).ready);
+        return json(200,{ok:true});
+      }
+      onboarding.requireStep(account.id,unit.id,provider);
+    }
     if (url.pathname==='/api/connect-operator') {
       if (role!=='admin') reject(403,'A ativação exige o administrador da unidade.');
       await operators.connect(unit.id,providerOf(body.provider),body.placeKey);

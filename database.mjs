@@ -4,15 +4,21 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { migratePlans } from './plans.mjs';
-import { createOperatorTables } from './integrations.mjs';
-import { createBookingTables } from './bookings.mjs';
+import { createOperatorTables, createOperatorActivity } from './integrations.mjs';
+import { createBookingTables, createBookingLinks } from './bookings.mjs';
 import { createIntegrationSettings } from './integration-settings.mjs';
 import { createPlatformPlanTables, migratePlanCatalog } from './platform-plans.mjs';
 import { migrateModules } from './platform-modules.mjs';
-import { migrateBilling } from './billing.mjs';
+import { migrateBilling, migrateBillingMaster } from './billing.mjs';
 import { migrateForecast } from './forecast.mjs';
 import { migrateLedger } from './ledger.mjs';
 import { migrateInvoiceIndex } from './invoices.mjs';
+import { migrateHistory } from './history.mjs';
+import { migratePayouts } from './payouts.mjs';
+import { migrateStatements } from './statements.mjs';
+import { migrateReconciliation } from './reconciliation.mjs';
+import { migrateImportControls } from './operator-imports.mjs';
+import { migrateOnboarding, migrateSignupTerms, migrateSignupConnections } from './onboarding.mjs';
 
 export const providers = ['TotalPass', 'Wellhub'];
 
@@ -120,7 +126,7 @@ export function migrateDatabase(store, {demo=!process.env.PISTA_PUBLIC_ORIGIN &&
   db.exec('BEGIN IMMEDIATE');
   try {
     const version = store.one('PRAGMA user_version').user_version;
-    if (version > 10) throw new Error('O banco exige uma versão mais recente do fithook.');
+    if (version > 22) throw new Error('O banco exige uma versão mais recente do fithook.');
     if (version === 0) {
       baseline(store, demo);
       db.exec('PRAGMA user_version=1');
@@ -175,6 +181,60 @@ export function migrateDatabase(store, {demo=!process.env.PISTA_PUBLIC_ORIGIN &&
     if(version<10){
       migrateInvoiceIndex(db);
       db.exec('PRAGMA user_version=10');
+    }
+    if(version<11){
+      migrateBillingMaster(db);
+      db.exec('PRAGMA user_version=11');
+    }
+    if(version<12){
+      createOperatorActivity(db);
+      createBookingLinks(db);
+      db.exec(`INSERT INTO platform_modules(key,name,icon,enabled) VALUES('repasses','Repasses','repasses',0);
+        PRAGMA user_version=12;`);
+    }
+    if(version<13){
+      migrateHistory(db);
+      db.exec('PRAGMA user_version=13');
+    }
+    if(version<14){
+      migratePayouts(db);
+      db.exec('PRAGMA user_version=14');
+    }
+    if(version<15){
+      migrateStatements(db);
+      db.exec('PRAGMA user_version=15');
+    }
+    if(version<16){
+      migrateReconciliation(db);
+      db.exec('PRAGMA user_version=16');
+    }
+    if(version<17){
+      migrateImportControls(db);
+      db.exec('PRAGMA user_version=17');
+    }
+    if(version<18){
+      migrateOnboarding(db);
+      db.exec('PRAGMA user_version=18');
+    }
+    if(version<19){
+      migrateSignupTerms(db);
+      db.exec('PRAGMA user_version=19');
+    }
+    if(version<20){
+      migrateSignupConnections(db);
+      db.exec('PRAGMA user_version=20');
+    }
+    if(version<21){
+      db.exec(`CREATE TABLE signup_home_dismissals(
+        unit INTEGER PRIMARY KEY REFERENCES unit_registrations(unit), dismissed_at INTEGER NOT NULL
+      );
+      PRAGMA user_version=21;`);
+    }
+    if(version<22){
+      db.exec(`ALTER TABLE signup_terms ADD COLUMN first_home_at INTEGER;
+        ALTER TABLE signup_terms ADD COLUMN activation TEXT CHECK(activation IN ('free','trial','sandbox'));
+        UPDATE signup_terms SET activation='trial' WHERE trial_days>0;
+        PRAGMA user_version=22;`);
     }
     migrateLedger(db);
     migrateForecast(db);

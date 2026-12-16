@@ -50,6 +50,12 @@ test('checkout sandbox, configuração protegida, repetição segura e concilia�
   await api.sync('sandbox',config,10);
   const after=await api.sync('sandbox',{...config,key:''},10);
   assert.equal(after.ready,true);assert.equal(after.url,'https://pilot.example.test/hooks/payments/sandbox');
+  const local=setupBilling(shared,{FITHOOK_BILLING_MASTER_KEY:env.FITHOOK_BILLING_MASTER_KEY},request);
+  const localSync=await local.sync('sandbox',config,10,'http://127.0.0.1:4173');
+  assert.equal(localSync.url,'http://127.0.0.1:4173/hooks/payments/sandbox');
+  assert.equal(local.settings('sandbox','http://localhost:4173').url,'http://localhost:4173/hooks/payments/sandbox');
+  await assert.rejects(local.sync('sandbox',config,10,''),{status:409});
+  assert.throws(()=>api.rotateMaster(),{status:409});
   assert.equal(api.enabled(2),false);
   assert.throws(()=>api.offers(2),{status:403});
   assert.ok(!JSON.stringify(one('SELECT * FROM billing_settings')).includes(config.key));
@@ -78,4 +84,9 @@ test('checkout sandbox, configuração protegida, repetição segura e concilia�
   assert.equal(card.cents,19900);assert.equal(submitted.cycle,'YEARLY');assert.ok(submitted.creditCard);
   assert.ok(!JSON.stringify(shared.query('SELECT * FROM billing_orders')).includes(submitted.creditCard.number));
   assert.equal(one('SELECT COUNT(*) AS n FROM customer_plan_assignments').n,0);
+  const generated=setupBilling(shared,{},request);
+  assert.equal(generated.settings('sandbox','http://127.0.0.1:4173').keyReady,true);
+  assert.equal(generated.settings('sandbox','http://127.0.0.1:4173').keyManaged,false);
+  const rotated=generated.rotateMaster('http://127.0.0.1:4173');
+  assert.equal(rotated.configured,false);assert.equal(rotated.ready,false);assert.match(rotated.error,/regenerada/i);
 });

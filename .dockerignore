@@ -1,5 +1,6 @@
 **
 !package.json
+!package-lock.json
 !*.mjs
 !public/
 !public/**
@@ -7,3 +8,4 @@
 !scripts/*.mjs
 !deploy/
 !deploy/nginx.conf.template
+!deploy/15-fithook.sh

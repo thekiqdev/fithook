@@ -2,6 +2,8 @@
 
 Memória de implantação · 9 de dezembro de 2026 · Etapa atual: piloto de checkout em sandbox.
 
+**Atualização local v19.** A [etapa 2 da contratação](plano-contratacao.md) aplica o prazo cadastrado no catálogo aos novos cadastros do piloto. O teste inicia no aceite e expira após o número configurado de dias completos. A ativação paga por Pix e cartão foi ensaiada com respostas simuladas, inclusive após o fim do teste. A validação externa e a liberação comercial permanecem pendentes.
+
 O titular escolhe um plano da plataforma, confere o total e paga no site do fithook. O Pix apresenta QR Code e código copia e cola. O cartão permite contratar uma assinatura mensal ou anual. Uma assinatura atende todas as unidades da conta. O superadmin administra a integração em **Configurações → Integrações → Pagamentos → Asaas**.
 
 ## Ponto de partida
@@ -77,6 +79,7 @@ O titular escolhe um plano da plataforma, confere o total e paga no site do fith
 - [x] O titular piloto abre **Meu plano → Escolher plano · teste**, seleciona um preço mensal ou anual e simula a contratação no checkout próprio. Em sandbox, cada vencimento Pix gera uma cobrança da assinatura. O cartão aceita somente dados fictícios de homologação. A tela permite consultar a situação e cancelar a renovação de teste.
 - [x] Teste automatizado com API simulada cobre resposta perdida, reconsulta pela referência do pedido, QR Code, confirmação repetida, conciliação da cobrança, assinatura anual e cancelamento. A suíte HTTP também verifica as permissões da equipe, do titular e do superadmin.
 - [x] Ensaio em navegador com HTTPS local, banco temporário e API simulada. O superadmin percorreu o menu e configurou o piloto. No layout de celular, o titular visualizou o QR, cancelou a recorrência de teste e concluiu o checkout de cartão.
+- [x] Ensaio local da v22 com respostas simuladas. Duas abas preservaram um único pedido Pix. Sair e entrar recuperou o código do pedido. A recusa definitiva permitiu nova tentativa com o cartão fictício. O código vencido com data, hora e fuso explícito ficou indisponível na interface. Sem fuso explícito, a interface exibe a validade recebida e não deduz o instante exato.
 - [ ] Validar a primeira configuração, o pagamento e uma notificação efetivamente entregue pelo sandbox externo. Conferir o IP do pagador encaminhado pelo proxy antes de testar cartão.
 - [ ] Homologar dados reais do pagador, cartão de produção, adicionais, trocas de plano, carência e regras de acesso. Hoje as operações do checkout são exclusivamente de sandbox, com acesso operacional da conta preservado. A configuração de produção somente provisiona o webhook e registra o recebimento de eventos.
 

@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
-import { gymSettings } from './integration-settings.mjs';
+import { gymSettings, operatorEnvironment } from './integration-settings.mjs';
 import https from 'node:https';
 
 const total = 'https://gym-service-api.totalpass.com';
@@ -61,7 +61,15 @@ export function httpsRequest(url, options={}) {
   });
 }
 
+export function createOperatorActivity(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS operator_activity(
+    unit INTEGER NOT NULL REFERENCES private_units(unit), provider TEXT NOT NULL, environment TEXT NOT NULL,
+    received_at INTEGER NOT NULL, PRIMARY KEY(unit,provider,environment)
+  )`);
+}
+
 export function createOperatorTables(db) {
+  createOperatorActivity(db);
   db.exec(`
     CREATE TABLE IF NOT EXISTS operator_bindings(
       unit INTEGER NOT NULL REFERENCES private_units(unit), provider TEXT NOT NULL, identity TEXT NOT NULL,
@@ -77,6 +85,7 @@ export function createOperatorTables(db) {
 export function setupIntegrations({db,one,run,reject,transaction,requireModule}, env=process.env, request=httpsRequest) {
   db.exec("UPDATE operator_events SET outcome='review',endpoint=NULL WHERE outcome='sending'");
   const gyms=gymSettings({one,run},env);
+  const environment=operatorEnvironment(env);
   const sandbox=env.PISTA_WELLHUB_ENV !== 'production';
   const origin=env.PISTA_WEBHOOK_ORIGIN || '';
   const partnerKey=env.PISTA_TOTALPASS_PARTNER_KEY?.trim() || '';
@@ -99,7 +108,9 @@ export function setupIntegrations({db,one,run,reject,transaction,requireModule},
       ? totalPassPending.length===0
       : !!(origin && env.PISTA_WELLHUB_TOKEN && env.PISTA_WELLHUB_SIGNING_KEY && /^\d+$/.test(String(gyms.get(unit)??'')));
     const ready=!!row?.ready && configured && (provider==='TotalPass' || row.identity===wellIdentity(unit));
-    const status={configured,ready,sandbox:provider==='Wellhub' && sandbox,...(admin?{bound:!!row}:{})};
+    const mode=environment(unit,provider);
+    const lastReceived=one('SELECT received_at FROM operator_activity WHERE unit=? AND provider=? AND environment=?',unit,provider,mode)?.received_at??null;
+    const status={configured,ready,environment:mode,sandbox:mode==='sandbox',lastReceived,...(admin?{bound:!!row}:{})};
     if (admin && provider==='TotalPass') status.pendingSettings=totalPassPending;
     return status;
   }
@@ -151,15 +162,15 @@ export function setupIntegrations({db,one,run,reject,transaction,requireModule},
           const payload=listing.status===200 ? await readJson(listing) : null;
           const list=Array.isArray(payload?.webhooks) ? payload.webhooks : null;
           if (!list?.some(h=>h.webhook_type==='CHECKIN' && h.webhook_url===url)) {
-            reject(502,'A TotalPass não confirmou o cadastro do webhook. Confira se PISTA_WEBHOOK_ORIGIN é a URL HTTPS pública.');
+            reject(502,'A TotalPass não confirmou o recebimento de check-ins. Confira o endereço do webhook com o suporte.');
           }
         }
       }
       run('UPDATE operator_bindings SET ready=1 WHERE unit=? AND provider=?',unit,provider);
-      console.info('TotalPass connect: unidade pronta',unit);
+      console.info('Conexão de check-in configurada',provider,unit);
     } catch(err) {
       if (err.status) throw err;
-      console.error('Falha ao conectar operadora',provider,unit,err);
+      console.error('Falha ao conectar operadora',provider,unit);
       if (err.name==='TimeoutError' || err.name==='AbortError') reject(502,'A TotalPass demorou para responder. Tente novamente.');
       reject(502,'Não foi possível concluir a conexão com a operadora. Tente novamente.');
     } finally {inProgress.delete(lock);}
@@ -200,7 +211,7 @@ export function setupIntegrations({db,one,run,reject,transaction,requireModule},
         headers:reqHeaders,body:body===null?undefined:JSON.stringify(body)}),4500);
     } catch(err) {
       if (err.status) throw err;
-      console.error('Falha na chamada remota',url,err.name,err.message);
+      console.error('Falha na chamada remota da operadora',err.name);
       if (err.name==='TimeoutError' || err.name==='AbortError') reject(502,'A TotalPass demorou para responder. Tente novamente.');
       reject(502,'Não foi possível alcançar a API da TotalPass a partir do servidor.');
     }
@@ -247,18 +258,21 @@ export function setupIntegrations({db,one,run,reject,transaction,requireModule},
     if (!Number.isSafeInteger(at) || !Number.isSafeInteger(expires) || expires<=at || at>Date.now()+60000) invalid();
     const event='operator:'+digest(key);
     transaction(()=>{
+      const mode=environment(unit,provider);
+      run(`INSERT INTO operator_activity VALUES(?,?,?,?) ON CONFLICT(unit,provider,environment)
+        DO UPDATE SET received_at=excluded.received_at`,unit,provider,mode,Date.now());
       if (one('SELECT id FROM visits WHERE unit=? AND provider=? AND event=?',unit,provider,event)) return;
       if (expires<=Date.now()) return;
       const visit=run('INSERT INTO visits(unit,provider,member,event,at,presence) VALUES(?,?,?,?,?,0)',unit,provider,member,event,at).lastInsertRowid;
-      run('INSERT INTO operator_events(visit,expires,endpoint,environment) VALUES(?,?,?,?)',visit,expires,endpoint,
-        provider==='Wellhub' && sandbox?'sandbox':'operator');
+      run('INSERT INTO operator_events(visit,expires,endpoint,environment) VALUES(?,?,?,?)',visit,expires,endpoint,mode);
     });
   }
   async function attend(unit,id) {
-    const row=one(`SELECT v.*,e.expires,e.endpoint,e.outcome FROM operator_events e JOIN visits v ON v.id=e.visit
+    const row=one(`SELECT v.*,e.expires,e.endpoint,e.outcome,e.environment FROM operator_events e JOIN visits v ON v.id=e.visit
       WHERE v.unit=? AND v.id=?`,unit,id);
     if (!row) return false;
     if (row.confirmed) return true;
+    if (row.environment!==environment(unit,row.provider)) reject(409,'O ambiente da operadora mudou. Confira esta entrada no portal.');
     if (inProgress.has(unit+row.provider)) reject(409,'A conexão está sendo atualizada. Tente novamente.');
     if (row.outcome!=='waiting') reject(409,'Consulte a situação da entrada no painel e no portal da operadora.');
     if (row.expires<=Date.now()) reject(409,'O prazo desta entrada expirou.');

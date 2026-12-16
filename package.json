@@ -3,14 +3,21 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.13.0" },
+  "engines": {
+    "node": ">=22.13.0"
+  },
   "scripts": {
     "start": "node server.mjs",
     "migrate": "node scripts/migrate.mjs",
     "superadmin": "node scripts/superadmin.mjs",
-    "test": "node --test",
+    "test": "node --test \"test/*.test.mjs\"",
+    "test:docker": "node deploy/test-docker.mjs",
     "piloto": "node --test test/piloto.test.mjs",
+    "ensaio:contratacao": "node scripts/ensaio-contratacao.mjs",
     "backup": "node scripts/banco.mjs backup",
     "restore": "node scripts/banco.mjs restore"
+  },
+  "dependencies": {
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   }
 }

@@ -52,7 +52,7 @@ export function setupPlatformPlans({one,query,run,field,reject,transaction}) {
       if(one('SELECT id FROM platform_plans WHERE name=? AND id<>?',name,id??0))reject(409,'Já existe um plano com esse nome.');
       if(id===null){
         id=Number(run('INSERT INTO platform_plans(name,monthly_cents,annual_cents,trial_days) VALUES(?,?,?,?)',name,monthly,annual,days).lastInsertRowid);
-        if(body.modules===undefined)run('INSERT INTO platform_plan_modules SELECT ?,key FROM platform_modules',id);
+        if(body.modules===undefined)run("INSERT INTO platform_plan_modules SELECT ?,key FROM platform_modules WHERE key!='repasses'",id);
       }
       else {
         run('UPDATE platform_plans SET name=?,monthly_cents=?,annual_cents=?,trial_days=? WHERE id=?',name,monthly,annual,days,id);
@@ -78,6 +78,9 @@ export function setupPlatformPlans({one,query,run,field,reject,transaction}) {
       if(plan.name!==expectedName)reject(409,'O plano mudou. Atualize a lista antes de excluir.');
       if(one('SELECT 1 FROM customer_plan_assignments WHERE plan=? LIMIT 1',id))
         reject(409,'Há contas vinculadas a este plano. Em Contas clientes, altere o plano dessas contas antes de excluir.');
+      if(one(`SELECT 1 FROM signup_orders s JOIN billing_orders o ON o.id=s.order_id
+        WHERE o.plan=? AND o.status NOT IN ('failed','cancelled')`,id))
+        reject(409,'Há uma contratação em andamento para este plano.');
       run('DELETE FROM platform_plan_modules WHERE plan=?',id);
       run('DELETE FROM platform_plans WHERE id=?',id);
     });

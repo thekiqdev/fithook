@@ -13,6 +13,7 @@ export function migrateBilling(db){
     env TEXT PRIMARY KEY, credential TEXT NOT NULL, secret TEXT NOT NULL, instance TEXT NOT NULL,
     email TEXT NOT NULL, webhook_id TEXT, ready INTEGER NOT NULL DEFAULT 0, pilot INTEGER,
     edited_by INTEGER NOT NULL, last_event INTEGER, error TEXT);
+  CREATE TABLE IF NOT EXISTS billing_master(id INTEGER PRIMARY KEY CHECK(id=1), key TEXT NOT NULL, created_at INTEGER NOT NULL);
   CREATE TABLE billing_events(env TEXT NOT NULL,id TEXT NOT NULL,event TEXT NOT NULL,resource TEXT,
     received INTEGER NOT NULL, order_id TEXT, processed INTEGER, retry_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(env,id));
   CREATE TABLE billing_orders(id TEXT PRIMARY KEY,owner INTEGER NOT NULL REFERENCES customer_accounts(owner),
@@ -25,15 +26,40 @@ export function migrateBilling(db){
   migrateForecast(db);
 }
 
-export function setupBilling({one,run,query,transaction,reject},env=process.env,request=fetch){
-  const master=Buffer.from(env.FITHOOK_BILLING_MASTER_KEY||'','base64');
-  const origin=env.PISTA_PUBLIC_ORIGIN || '';
-  const hookUrl=e=>origin+'/hooks/payments/'+e;
+export function migrateBillingMaster(db){
+  db.exec(`CREATE TABLE IF NOT EXISTS billing_master(id INTEGER PRIMARY KEY CHECK(id=1), key TEXT NOT NULL, created_at INTEGER NOT NULL)`);
+}
+
+export function setupBilling({one,run,query,transaction,reject,onboarding},env=process.env,request=fetch){
+  let master=Buffer.from(env.FITHOOK_BILLING_MASTER_KEY||'','base64');
+  const envLocked=master.length===32;
+  const configuredOrigin=env.PISTA_PUBLIC_ORIGIN || '';
+  const localOrigin=value=>/^(http:\/\/(localhost|127\.0\.0\.1))(:\d+)?$/.test(value);
+  function resolveOrigin(requestOrigin=''){
+    if(/^https:\/\/[^/?#]+$/.test(configuredOrigin))return configuredOrigin;
+    const candidate=String(requestOrigin||'').replace(/\/$/,'');
+    if(/^https:\/\/[^/?#]+$/.test(candidate))return candidate;
+    if(!configuredOrigin && localOrigin(candidate))return candidate;
+    return '';
+  }
+  const hookUrl=(e,requestOrigin)=>resolveOrigin(requestOrigin)+'/hooks/payments/'+e;
   const setting=e=>one('SELECT * FROM billing_settings WHERE env=?',e);
   const order=owner=>one('SELECT * FROM billing_orders WHERE owner=? AND '+activeOrder,owner);
   const editing=new Set(),working=new Set();
+  function ensureMaster(){
+    if(master.length===32)return;
+    const row=one('SELECT key FROM billing_master WHERE id=1');
+    if(row?.key){
+      const loaded=Buffer.from(row.key,'base64');
+      if(loaded.length===32){master=loaded;return;}
+    }
+    const key=randomBytes(32).toString('base64');
+    run('INSERT INTO billing_master(id,key,created_at) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET key=excluded.key,created_at=excluded.created_at',key,Date.now());
+    master=Buffer.from(key,'base64');
+  }
   function crypt(value,context,decode=false){
-    if(master.length!==32)reject(503,'Configure FITHOOK_BILLING_MASTER_KEY no backend (32 bytes em Base64).');
+    ensureMaster();
+    if(master.length!==32)reject(503,'Não foi possível preparar a chave de cifragem.');
     try{
       if(decode){
         const [iv,tag,bytes]=value.split('.').map(part=>Buffer.from(part,'base64'));
@@ -59,24 +85,40 @@ export function setupBilling({one,run,query,transaction,reject},env=process.env,
     }
     try{return await res.json();}catch{reject(502,'O serviço retornou uma resposta incompleta. Consulte a situação da operação.');}
   }
-  function settings(e){
+  function settings(e,requestOrigin=''){
     if(!Object.hasOwn(origins,e))reject(400,'Ambiente inválido.');
-    const s=setting(e);
-    return {env:e,email:s?.email||'',configured:!!s,ready:!!s?.ready,lastEvent:s?.last_event??null,
-      error:s?.error||'',pilot:s?.pilot??null,url:origin?hookUrl(e):null,keyReady:master.length===32};
+    ensureMaster();
+    const s=setting(e),base=resolveOrigin(requestOrigin);
+    return {env:e,email:s?.email||'',configured:!!s?.credential,ready:!!s?.ready,lastEvent:s?.last_event??null,
+      error:s?.error||'',pilot:s?.pilot??null,url:base?hookUrl(e,requestOrigin):null,
+      keyReady:master.length===32,keyManaged:envLocked};
   }
-  async function sync(e,body,admin){
-    settings(e);
+  function rotateMaster(requestOrigin=''){
+    if(envLocked)reject(409,'A chave está definida no ambiente do servidor e não pode ser regenerada pelo painel.');
+    if(editing.size)reject(409,'Aguarde a sincronização em andamento.');
+    const key=randomBytes(32).toString('base64');
+    transaction(()=>{
+      run('INSERT INTO billing_master(id,key,created_at) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET key=excluded.key,created_at=excluded.created_at',key,Date.now());
+      run(`UPDATE billing_settings SET credential='',secret='',webhook_id=NULL,ready=0,error=?`,
+        'Chave regenerada. Informe a chave de API novamente e salve para recriar o webhook.');
+    });
+    master=Buffer.from(key,'base64');
+    return settings('sandbox',requestOrigin);
+  }
+  async function sync(e,body,admin,requestOrigin=''){
+    settings(e,requestOrigin);
     if(editing.has(e))reject(409,'Sincronização em andamento.');
-    if(!/^https:\/\/[^/?#]+$/.test(origin))reject(409,'Configure a origem pública HTTPS para o webhook.');
+    const base=resolveOrigin(requestOrigin);
+    if(!base)reject(409,'Não foi possível definir a origem do webhook. Abra o painel pelo endereço do servidor ou configure PISTA_PUBLIC_ORIGIN.');
     const email=typeof body.email==='string'?body.email.trim():'';
     if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length>254)reject(400,'Confira o e-mail de alertas.');
     const pilot=e==='sandbox'?(body.pilot??null):null;
     if(pilot!==null && (!Number.isSafeInteger(pilot) || !one('SELECT 1 FROM customer_accounts WHERE owner=? AND internal=0',pilot)))reject(400,'Selecione uma conta piloto.');
-    const old=setting(e),key=body.key || (old && crypt(old.credential,e+'/key',true));
+    const old=setting(e),key=body.key || (old?.credential && crypt(old.credential,e+'/key',true));
     if(typeof key!=='string' || !key.trim() || key.length>2048 || /\s/.test(key))reject(400,'Informe a chave do ambiente.');
     const credential=crypt(key,e+'/key'),secret=old?.secret||crypt(randomBytes(32).toString('hex'),e+'/hook');
     const instance=old?.instance||randomUUID();
+    const webhook=hookUrl(e,requestOrigin);
     editing.add(e);
     try{
       // Listing also verifies this credential before replacing a working configuration.
@@ -91,11 +133,11 @@ export function setupBilling({one,run,query,transaction,reject},env=process.env,
       if(old?.webhook_id && !remote && body.key)reject(409,'Esta chave não localizou o webhook da conta configurada. Confira a conta antes da substituição.');
       run(`INSERT INTO billing_settings(env,credential,secret,instance,email,pilot,edited_by) VALUES(?,?,?,?,?,?,?)
         ON CONFLICT(env) DO UPDATE SET credential=excluded.credential,email=excluded.email,pilot=excluded.pilot,edited_by=excluded.edited_by,ready=0,error=NULL`,e,credential,secret,instance,email,pilot,admin);
-      const data={name,url:hookUrl(e),email,authToken:crypt(secret,e+'/hook',true),enabled:true,interrupted:false,apiVersion:3,sendType:'SEQUENTIALLY',events};
+      const data={name,url:webhook,email,authToken:crypt(secret,e+'/hook',true),enabled:true,interrupted:false,apiVersion:3,sendType:'SEQUENTIALLY',events};
       const saved=await call(e,key,remote?'/webhooks/'+encodeURIComponent(remote.id):'/webhooks',remote?'PUT':'POST',data);
       if(!safeId(saved.id))reject(502,'A configuração do webhook aguarda conferência.');
       run('UPDATE billing_settings SET webhook_id=?,ready=1,error=NULL WHERE env=?',saved.id,e);
-      return settings(e);
+      return settings(e,requestOrigin);
     }catch(err){run('UPDATE billing_settings SET error=? WHERE env=?','Falha na última sincronização.',e);throw err;}
     finally{editing.delete(e);}
   }
@@ -124,12 +166,14 @@ export function setupBilling({one,run,query,transaction,reject},env=process.env,
   }
   function recordInvoice(o,p){
     if(!safeId(p?.id) || p.customer!==o.customer || p.subscription!==o.subscription || p.billingType!==o.method ||
-      !Number.isFinite(p.value) || Math.round(p.value*100)!==o.cents || !p.dueDate || !p.status)return false;
+      !Number.isFinite(p.value) || Math.round(p.value*100)!==o.cents || !/^20\d\d-\d\d-\d\d$/.test(p.dueDate) ||
+      !Number.isFinite(Date.parse(p.dueDate)) || new Date(p.dueDate).toISOString().slice(0,10)!==p.dueDate || !p.status)return false;
     return transaction(()=>{
       const saved=run(`INSERT INTO billing_invoices VALUES(?,?,?,?,?,?) ON CONFLICT(payment) DO UPDATE SET status=excluded.status,
         due=excluded.due,checked_at=excluded.checked_at WHERE order_id=excluded.order_id`,p.id,o.id,p.dueDate,o.cents,p.deleted?'DELETED':p.status,Date.now());
       if(!saved.changes)return false;
       saveInvoiceDates(run,p);
+      onboarding?.verifiedInvoice(o);
       return true;
     });
   }
@@ -167,9 +211,9 @@ export function setupBilling({one,run,query,transaction,reject},env=process.env,
     const s=setting('sandbox');
     return (path,method,data)=>call('sandbox',crypt(s.credential,'sandbox/key',true),path,method,data);
   }
-  function quote(owner,plan,cycle){
+  function quote(owner,plan,cycle,choice){
     const p=one('SELECT * FROM platform_plans WHERE id=?',plan);
-    const cents=p?.[cycle+'_cents'];
+    const cents=choice?.locked??p?.[cycle+'_cents'];
     if(!p || !['monthly','annual'].includes(cycle) || !Number.isSafeInteger(cents) || cents<=0)reject(400,'Selecione um plano pago e um período disponível.');
     const items=query(`SELECT m.name FROM platform_plan_modules pm JOIN platform_modules m ON m.key=pm.module WHERE pm.plan=? AND m.enabled=1 ORDER BY m.name`,plan).map(m=>m.name);
     const trial=one('SELECT trial_ends FROM customer_plan_assignments WHERE customer=?',owner)?.trial_ends;
@@ -178,8 +222,12 @@ export function setupBilling({one,run,query,transaction,reject},env=process.env,
   function offers(owner){
     sandbox(owner);
     if(setting('sandbox').pilot!==owner)return [];
+    const choice=onboarding?.checkoutChoice(owner);
+    const selected=choice&&onboarding.catalog().find(p=>p.id===choice.offer);
+    if(choice&&(!selected||choice.revision&&choice.revision!==selected.revision))return [];
     return query('SELECT * FROM platform_plans ORDER BY name,id').flatMap(p=>
-      ['monthly','annual'].filter(c=>p[c+'_cents']>0).map(c=>quote(owner,p.id,c)));
+      ['monthly','annual'].filter(c=>(choice?.locked??p[c+'_cents'])>0&&(!choice||choice.offer===p.public_id&&choice.cycle===c))
+        .map(c=>({...quote(owner,p.id,c,choice),revision:selected?.revision})));
   }
   async function status(owner){
     const api=sandbox(owner),o=order(owner);
@@ -221,7 +269,7 @@ export function setupBilling({one,run,query,transaction,reject},env=process.env,
     if(prior && (prior.owner!==owner || ['cancelled','failed'].includes(prior.status)))reject(409,'Esta tentativa foi encerrada. Abra o checkout novamente.');
     if(order(owner))return status(owner);
     if(setting('sandbox').pilot!==owner)reject(403,'A contratação exige uma conta piloto.');
-    const q=quote(owner,b.plan,b.cycle);
+    const q=quote(owner,b.plan,b.cycle,onboarding?.checkoutChoice(owner));
     if(q.cents!==b.cents || q.due!==b.due || b.accepted!==true)reject(409,'Confira novamente o preço e o vencimento.');
     if(!['PIX','CREDIT_CARD'].includes(b.method))reject(400,'Selecione o meio de pagamento.');
     // Sandbox uses fictitious data exclusively. Never capture a real card during the pilot.
@@ -236,8 +284,11 @@ export function setupBilling({one,run,query,transaction,reject},env=process.env,
       if(!isIP(ip||''))reject(409,'O IP do pagador ainda precisa ser configurado no proxy do piloto.');
       card={holderName:'Titular de homologação',number,expiryMonth:month,expiryYear:year,ccv:'123'};
     }
-    run(`INSERT INTO billing_orders(id,owner,plan,name,cycle,cents,method,modules,due,accepted_at,status)
-        VALUES(?,?,?,?,?,?,?,?,?,?,'creating')`,id,owner,q.plan,q.name,q.cycle,q.cents,b.method,JSON.stringify(q.modules),q.due,Date.now());
+    transaction(()=>{
+      run(`INSERT INTO billing_orders(id,owner,plan,name,cycle,cents,method,modules,due,accepted_at,status)
+          VALUES(?,?,?,?,?,?,?,?,?,?,'creating')`,id,owner,q.plan,q.name,q.cycle,q.cents,b.method,JSON.stringify(q.modules),q.due,Date.now());
+      onboarding?.bindOrder(owner,id,q,b.revision);
+    });
     working.add(owner);
     let sent=false;
     try{
@@ -264,5 +315,5 @@ export function setupBilling({one,run,query,transaction,reject},env=process.env,
     await api('/subscriptions/'+encodeURIComponent(o.subscription),'DELETE');
     run("UPDATE billing_orders SET status='cancelled' WHERE id=?",id);
   }
-  return {settings,sync,receive,reconcile,enabled,revision,offers,status,checkout,cancel,statementPage};
+  return {settings,sync,rotateMaster,receive,reconcile,enabled,revision,offers,status,checkout,cancel,statementPage,hasOrder:owner=>!!order(owner)};
 }

@@ -4,19 +4,18 @@ Protótipo local para testar a chegada de alunos na JV Futevolei. A unidade inic
 
 ## Executar
 
-Use Node.js 22.13 ou superior. Na pasta do projeto, execute `npm start` e abra [o painel local](http://127.0.0.1:4173). A variável `PORT` permite selecionar outra porta. Para rodar o teste de integração com uma base temporária, execute `npm test`.
+Use Node.js 22.13 ou superior. Na pasta do projeto, execute `npm ci --ignore-scripts` para instalar o leitor Excel e depois `npm start` e abra [o painel local](http://127.0.0.1:4173). A variável `PORT` permite selecionar outra porta. Para rodar o teste de integração com uma base temporária, execute `npm test`.
 
 ## Publicar no Easypanel
 
-Para o MVP, um serviço **App** com `dockerfile.back` serve a interface, a API e os webhooks no mesmo domínio. O banco é SQLite e usa uma única réplica do backend. [Configuração de serviços App](https://easypanel.io/docs/services/app)
+O domínio principal é [fithook.com.br](https://fithook.com.br). O frontend Nginx atende a interface, encaminha `/api/` e `/hooks/` ao backend pela rede interna e redireciona `www.fithook.com.br` para o domínio principal.
 
-1. Selecione a origem GitHub `thekiqdev/fithook`, branch `v1` para a versão com Agenda, contexto na raiz do repositório e builder Dockerfile. Informe o caminho `dockerfile.back`.
-2. Em Storage, monte um volume persistente em `/data`. Se usar um diretório do servidor, conceda escrita ao usuário da imagem (UID 1000). Configure uma réplica e desative a sobreposição de versões durante o deploy.
-3. Em Domains, defina o domínio principal com HTTPS e destino interno **HTTP, porta 4173**. Em Environment, configure `PISTA_PUBLIC_ORIGIN=https://$(PRIMARY_DOMAIN)`. O proxy do Easypanel termina o TLS. A imagem exige a origem HTTPS e inicia com login obrigatório.
-4. Clique em **Deploy**. O backend aplica as migrações pendentes antes de aceitar conexões. A shell do serviço também oferece o comando `npm run migrate`. Se o banco já existir, faça um backup antes do primeiro deploy. A migração atualiza o esquema do arquivo `/data/pista.sqlite` e preserva os registros. Para levar uma base de outra máquina, transfira um backup verificado separadamente para o volume antes de iniciar o serviço.
-5. Abra o domínio, crie a conta da unidade e confira o acesso após reiniciar o serviço. Um volume novo em produção inicia vazio. Para receber check-ins oficiais, configure também `PISTA_WEBHOOK_ORIGIN` com a mesma origem e as credenciais da operadora descritas abaixo.
+| Serviço App | Dockerfile na raiz | Porta HTTP | Ambiente |
+| --- | --- | --- | --- |
+| Backend existente | [dockerfile.back](dockerfile.back) | 4173 interna | [.env.back.example](.env.back.example) |
+| Frontend novo | [dockerfile.front](dockerfile.front) | 8080 | [.env.front.example](.env.front.example) |
 
-**Frontend separado (opcional).** Crie um segundo App com o mesmo repositório e `dockerfile.front`. Aponte o domínio público para a porta HTTP **8080** desse serviço. No front configure `FITHOOK_BACKEND=<host-interno-do-backend>:4173` usando o nome interno fornecido pelo painel. No back informe em `PISTA_PUBLIC_ORIGIN` a URL HTTPS **do frontend** por extenso. O Nginx encaminha `/api/` e `/hooks/` pela rede do projeto e preserva o domínio usado pelos cookies e convites. O volume e as credenciais ficam no backend. Publique o backend primeiro.
+Siga o [roteiro de implantação no Easypanel](docs/easypanel.md) para conferir o host interno, manter o volume SQLite e trocar o domínio com segurança. Se usar apenas o backend, ele também serve a interface na porta 4173 e aceita o domínio exato definido em `PISTA_PUBLIC_ORIGIN`.
 
 ## Agenda de reservas
 
@@ -44,6 +43,14 @@ Abra **Hoje → Roteiro do turno**. Use as fichas fictícias para testar planos 
 Em **Alunos**, busque pelo nome ou pelo identificador de qualquer operadora. Clique no nome para abrir a ficha, consultar as entradas e o plano particular ou adicionar um vínculo. O professor pode selecionar a origem da visita na chegada de quem tem mais de uma forma de acesso.
 
 ## Cadastro, equipe e planos
+
+O [plano de contratação e primeiro acesso](docs/plano-contratacao.md) acompanha o fluxo da landing page até o painel. No piloto local, sem `PISTA_PUBLIC_ORIGIN` e fora de produção, os botões da landing page abrem o novo cadastro. Use uma oferta criada no superadmin. Se o plano incluir Integrações, a ativação abre a configuração dos check-ins da TotalPass e do Wellhub para a primeira unidade. O titular pode selecionar **Configurar depois** em cada tela e retomar em **Integrações**. A opção **Verificar novamente** atualiza a situação do servidor. Só uma conexão configurada permite acompanhar a chegada do primeiro evento.
+
+**Primeiro acesso** · Em **Hoje**, o titular vê as próximas ações para registrar a primeira presença e as conexões pendentes conforme os módulos da unidade. **Dispensar** oculta o guia nessa unidade, inclusive nos próximos acessos. Para reativá-lo, use **Minha conta → Mostrar orientações em Hoje**.
+
+**Validade do teste grátis na contratação local** · Um plano pago com dias de teste libera os módulos ao confirmar, sem cartão. O servidor calcula o prazo uma vez por conta, em dias completos de 24 horas. O mesmo fim se aplica a todas as unidades. Editar a oferta, voltar a entrar ou trocar o ciclo não renova o prazo. Consulte o fim em horário de Brasília em **Hoje** ou **Minha conta → Planos**. Ao vencer, permanecem acessíveis a conta, as faturas e a regularização. Planos de preço zero são gratuitos. Ciclos pagos com zero dias exigem pagamento confirmado pelo checkout de homologação, disponível apenas para o piloto habilitado. Os vínculos manuais anteriores são preservados.
+
+Execute `node --test test/onboarding.test.mjs` para simular a passagem do tempo, a ativação, o vencimento e os pagamentos em memória. O teste não usa credenciais reais.
 
 Em **Entrar → Criar conta**, informe o responsável, o nome da conta cliente e o nome da primeira unidade. Guarde o código de recuperação exibido após o cadastro.
 
@@ -105,7 +112,82 @@ Em **Ranking**, selecione o mês e clique no nome para conferir as presenças pa
 
 O [plano de lançamento do MVP](docs/plano-mvp.md) reúne as sete etapas e acompanha a definição da unidade piloto e o credenciamento do fithook.
 
+O [plano de integração da TotalPass e do Wellhub](docs/plano-operadoras-repasses.md) detalha o painel unificado da unidade e a implantação de **Financeiro → Repasses**, da previsão à conciliação dos depósitos.
+
+### Painel unificado e base de repasses
+
+A migração v12 (`npm run migrate`) inclui **Repasses** desativado. Para um piloto, habilite o módulo em **Superadmin → Configurações → Módulos**, defina preço e disponibilidade e inclua-o no plano escolhido. Ao ativar o módulo, ele também fica disponível como adicional para os titulares de planos que não o incluam. Nenhum plano ou adicional é contratado pela migração. Apenas o administrador da unidade com acesso ao módulo vê **Financeiro → Repasses**. A versão 14 inclui contratos, previsão e projeção mensal. A versão 15 registra os demonstrativos. A versão 16 inclui a conciliação e a conferência manual do extrato.
+
+Use `FITHOOK_TOTALPASS_ENVIRONMENTS` no backend para classificar os eventos novos por ID local da unidade. Um exemplo fictício é `{"4":"sandbox","5":"production"}`. A configuração identifica o tipo de uso e mantém os mesmos endereços da API. Sem classificação explícita, os eventos da TotalPass ficam fora da contagem de produção. A classificação do Wellhub segue `PISTA_WELLHUB_ENV`. Registros históricos sem classificação são preservados. Confira entradas pendentes no portal antes de trocar o ambiente.
+
+Em **Hoje**, selecione a origem e abra a ficha pelo nome. Em **Agenda**, a equipe pode vincular uma reserva a um check-in já confirmado do mesmo dia, unidade, operadora e ambiente. Confira a identidade com o aluno antes de salvar. O vínculo pode ser removido e não altera a reserva na operadora, o check-in ou os créditos particulares.
+
 A prévia padrão usa a interface de rede local. As unidades de demonstração ficam abertas para testes com dados fictícios. As unidades criadas por conta exigem login e vínculo de equipe. Os convites da prévia funcionam neste computador.
+
+### Indicadores de repasses
+
+O administrador com acesso ao módulo encontra o painel em **Financeiro → Indicadores** (`#financeiro/repasses/indicadores`). Escolha um mês final, um intervalo de 1, 3, 6 ou 12 meses e a operadora. O padrão usa os últimos seis meses, incluindo o atual, e as duas operadoras. Clique nos cartões ou nos meses do gráfico para conferir a composição e abrir o resumo ou a conciliação correspondente.
+
+- O painel usa a competência das visitas e preserva os valores dos meses fechados. **Recebido** soma depósitos atribuídos à competência. O caixa por data de crédito fica na aba **Conciliação**. **A receber** soma saldos positivos com líquido informado. Excedentes permanecem separados.
+- **Divergências** conta cada par de mês e operadora com diferenças de cadastro, quantidade ou valores. O painel separa diferenças positivas e negativas. O traço indica informação indisponível. A cobertura considera os meses e operadoras do filtro. Os gráficos de participação priorizam o recebido e, na ausência de créditos, mostram o informado ou o previsto conforme indicado na legenda.
+- **Média por visita** divide o líquido previsto dos meses com visitas remuneráveis pela quantidade dessas visitas. **Alunos no teto** soma as contagens por operadora no mês final. Uma ficha pode atingir o teto nas duas operadoras. Fechamentos antigos sem esse dado não são recalculados. A projeção se refere apenas ao mês atual quando ele está no intervalo e aberto.
+- **Fontes e importações** indica as datas dos registros locais e permite pausar o CSV de visitas da operadora e, para Wellhub, a planilha de pagamentos. A pausa afeta a unidade inteira, inclusive prévias ainda não confirmadas. A retomada exige o administrador com acesso ao módulo. Lançamentos manuais, check-ins ao vivo, consultas e fechamentos continuam disponíveis.
+- No piloto local sem valores líquidos, **Ver exemplo** abre uma simulação isolada e somente para leitura. Nenhuma conta recebe lançamentos fictícios. A opção fica desabilitada com origem pública ou ambiente de produção.
+
+### Conciliação de repasses
+
+Em **Financeiro → Repasses → Conciliação**, selecione a unidade e a competência das visitas. Cada operadora tem sua própria apuração. A diferença é o líquido do demonstrativo menos o líquido previsto. Um valor negativo indica que a operadora informou menos que o previsto. A aba mostra também os check-ins antes do teto, os remuneráveis, as deduções e as datas de pagamento. Abra **Conferir apuração** para ver a origem dos valores. Sem líquido informado ou sem previsão, a diferença fica em aberto.
+
+Quando o Excel detalha os visitantes, o vínculo usa a ficha identificada na importação. Valores por visitante só são comparados na mesma base. Descontos, comissões ou ajustes globais impedem comparar um líquido individual com o bruto previsto. Visitantes sem ficha continuam visíveis. A situação da apuração independe do depósito.
+
+1. Confira o extrato e use **Registrar depósito**. Informe data, valor e uma referência única na unidade. Para um crédito parcial, digite apenas o valor recebido. É possível dividir o valor integral entre até 12 competências distintas da mesma operadora, incluindo a selecionada. A soma tem de coincidir com o crédito. Cada competência deve ser anterior ou igual ao mês do crédito.
+2. O saldo é o líquido informado menos os depósitos atribuídos à competência. Um valor negativo indica excedente. O caixa do mês usa a data bancária, inclusive para pagamentos de meses anteriores. A aba aceita crédito antes do demonstrativo. Para corrigir um erro, estorne o crédito inteiro com justificativa e use uma referência de correção distinta no novo registro. A operação é interna ao painel.
+3. Use **Fechar período** depois de conferir. É necessário haver previsão e líquido informado. Pendências exigem justificativa e continuam visíveis. O fechamento preserva os valores da época e bloqueia alterações financeiras que afetem a competência. Novas visitas podem chegar normalmente e o painel sinaliza mudanças na apuração. Para recalcular ou registrar um novo depósito, reabra com justificativa. Para estornar um rateio, todas as competências envolvidas devem estar abertas.
+4. **Exportar CSV** oferece pendências, demonstrativos vigentes, posição do fechamento por operadora e créditos do caixa por parcela. Os arquivos usam reais, separador de ponto e vírgula e UTF-8. Os valores bancários são lançamentos manuais e não movimentam dinheiro nem alteram as assinaturas do fithook.
+
+### Demonstrativos das operadoras
+
+A tela indica onde consultar os [pagamentos da TotalPass](https://ajuda.totalpass.com.br/hc/pt-br/articles/18969861899803-Como-visualizo-os-pagamentos-realizados) e o [histórico financeiro do Wellhub](https://wellhub.com/pt-br/partner-academy/como-navegar-no-portal/). O fithook recebe valores digitados ou uma planilha compatível. As credenciais de check-in ficam fora desse fluxo. A [revisão da etapa 8](docs/plano-operadoras-repasses.md#etapa-8--verificar-as-fontes-financeiras) explica os limites da documentação pública.
+
+**Conferência sem gravar**
+
+- Em **TotalPass → Lançar valores**, digite o bruto, a comissão e os ajustes. O líquido calculado e a diferença em relação ao líquido digitado aparecem durante o preenchimento. Compare com o portal antes de confirmar.
+- Em **Wellhub → Importar Excel**, escolha o arquivo, confira o ID da unidade e clique em **Verificar planilha sem salvar**. O servidor do fithook processa o arquivo em memória e devolve a unidade, o número de visitantes, os check-ins, a soma e a presença da coluna de competência. Se a coluna estiver ausente, confira o mês no portal. Para comparar, digite a quantidade e o valor do portal nos campos do formulário. A verificação pode ser encerrada fechando a janela.
+- A prévia e a confirmação validam a planilha novamente. Só a confirmação grava o demonstrativo. O resultado de compatibilidade indica que o arquivo atende às regras do leitor do fithook. A autenticidade dos dados e o recebimento bancário exigem conferência independente.
+
+Em **Financeiro → Repasses → Demonstrativos**, escolha a unidade e o mês das visitas. Registre a data indicada no portal, a quantidade validada e os valores em reais. Cada operadora tem um demonstrativo vigente por unidade e competência. Confira a prévia antes de salvar. A correção exige um motivo e substitui o período completo, mantendo as versões anteriores. Os lançamentos não registram depósitos nem alteram o caixa.
+
+- **TotalPass** — Use os detalhes mensais do portal. O líquido deve corresponder ao bruto menos a comissão mais os ajustes com sinal. Um arquivo de visitas não serve como documento financeiro.
+- **Ambas** — Se só houver o consolidado, escolha **Total do período** e identifique se o valor é bruto ou líquido. Um bruto isolado fica sem líquido para comparação.
+- **Wellhub** — Selecione **Importar Excel** e confira a unidade, a data, a quantidade e o total do portal. O formato a seguir é o aceito pelo fithook. A compatibilidade com o arquivo original da unidade ainda precisa de validação. Use .xls ou .xlsx sem senha, macros ou fórmulas, com até 512 KB, uma aba e até 3.000 visitantes. A primeira linha deve conter **ID da unidade**, **Unidade**, **Visitante**, **ID do Wellhub**, **Total de check-ins** e **Pagamento total**. Aceita também **Competência** em texto MM/AAAA ou AAAA-MM. Use uma linha por ID Wellhub de 13 dígitos, preservando zeros iniciais. O pagamento é o total por visitante, sem rateio por visita.
+
+O servidor valida o ID da unidade contra o Gym ID de produção quando configurado. Se faltar esse vínculo, o administrador informa o ID e confere o nome da unidade na prévia. Confira sempre o mês no portal. A leitura verifica a coluna opcional e referências numéricas como 2026-05 e 05-2026 no nome do arquivo ou da aba. O mesmo arquivo não pode ser reutilizado em outra competência na unidade. Visitantes sem ficha continuam no total e ficam sinalizados. O banco preserva os dados das linhas, a identificação SHA-256 e o nome do arquivo, o responsável e a data do registro. A planilha original não é armazenada.
+
+### Previsão de repasses
+
+Em **Financeiro → Repasses → Contratos**, selecione a unidade, escolha a operadora e cadastre as condições comerciais. O mês de início define a vigência até a próxima versão. Uma correção no mesmo mês pede confirmação e preserva a versão anterior para consulta. O ciclo é o mês-calendário de São Paulo. O pagamento previsto usa o dia indicado no mês seguinte, limitado ao último dia disponível, sem ajuste de fins de semana e feriados.
+
+O resumo usa o preço por check-in e o teto mensal por aluno em cada operadora. Quando o volume de visitas remuneráveis atinge o mínimo configurado, o desconto incide sobre o bruto inteiro. A comissão incide sobre o saldo após o desconto. Cada dedução é arredondada ao centavo, com meio centavo para cima. Ajustes líquidos, faltas remuneradas e cancelamentos tardios documentados entram uma vez na competência escolhida. Para corrigir, lance um ajuste de sinal contrário com referência ao original.
+
+Apenas confirmações de produção com ficha entram automaticamente. Para somar histórico importado, o administrador deve conferir os registros da operadora e da competência em **Resumo → Conferir importações**. Uma sobreposição da mesma ficha, data e operadora prioriza a API. Há opção de retirar os registros importados da previsão sem apagar o histórico. Simulações, homologações, eventos de ambiente desconhecido, estornos e planos particulares ficam fora.
+
+A projeção do mês em curso estima as visitas de cada aluno já registrado multiplicando a quantidade observada pelos dias do mês e dividindo pelos dias corridos, incluindo hoje. Arredonda a quantidade por aluno para o inteiro mais próximo antes de aplicar o teto, as deduções e os ajustes. O painel sinaliza dados incompletos e usa um traço quando não pode calcular. Outros modelos de remuneração podem ser documentados em observações. Os valores são estimativas da unidade e não representam depósitos nem alteram o financeiro do SaaS.
+
+### Histórico de check-ins
+
+Com o módulo Integrações, abra **Hoje → Histórico** ou **Integrações → Histórico**. A equipe consulta os check-ins das duas operadoras, com 25 registros por página. O administrador exporta todas as páginas da consulta filtrada. A cobertura indica o primeiro e o último registro da unidade e os dias sem registro entre eles, desconsiderando simulações e homologação. Um dia sem atividade pode ter sido um dia sem aulas.
+
+Para importar, o administrador baixa o modelo em **Importar CSV**. Substitua as linhas de exemplo e salve em UTF-8 com separador ponto e vírgula ou vírgula. Cada arquivo aceita até 512 KB e 3.000 linhas de dados. A exportação de consulta tem outras colunas e não serve como modelo de importação.
+
+```csv
+unidade;operadora;id_aluno;data_hora;situacao;id_evento
+4;TotalPass;EXEMPLO01;03/11/2026 17:30;Confirmado;evento-001
+4;Wellhub;0123456789012;04/11/2026 18:00;Confirmado;
+```
+
+Use o número local da unidade, o identificador do aluno já vinculado à operadora e o horário de São Paulo. Preserve os zeros iniciais dos IDs como texto. Aceitam-se visitas confirmadas de dias anteriores, com pelo menos 90 minutos de antecedência. A coluna final é opcional e recebe apenas um identificador estável do evento, nunca a URL de confirmação. Não inclua credenciais.
+
+Confira a prévia antes de confirmar. Erros impedem a gravação do lote. Duplicatas e linhas em revisão ficam de fora. Para revisar uma linha, confira a ficha e o horário no relatório original, ajuste o arquivo ou o vínculo do aluno e gere nova prévia. Eventos com o mesmo ID e dados divergentes bloqueiam o lote. Sem ID compartilhado, a mesma ficha na mesma operadora e minuto conta como repetição. Outro horário no mesmo dia pede conferência. Importações não disparam webhooks, consomem créditos ou alimentam os repasses automaticamente.
 
 ### HTTPS para uma futura implantação
 

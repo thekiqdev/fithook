@@ -1,14 +1,14 @@
 const features = [
-  {icon:'check',example:'check',title:'Check-ins',unit:'Equipe Jiu-Jítsu',description:'O aluno faz o check-in na TotalPass ou no Wellhub. Assim que você registra a presença, o fithook envia a confirmação automaticamente.',
+  {icon:'check',title:'Check-ins',unit:'Equipe Jiu-Jítsu',description:'O aluno faz o check-in na TotalPass ou no Wellhub. Assim que você registra a presença, o fithook envia a confirmação automaticamente.',
     heading:'Entradas de hoje',columns:['Aluno','Origem','Situação'],rows:[
       ['Ana Lima','TotalPass','Confirmado'],['Bia Santos','Wellhub','Confirmado'],['Léo Ramos','Particular','Confirmado'],['Rafa Costa','TotalPass','Confirmado']]},
-  {icon:'calendar',example:'calendar',title:'Agenda',unit:'Arena Futevôlei',description:'Consulte as reservas recebidas pelas integrações e acompanhe os cancelamentos antes de preparar a aula.',
+  {icon:'calendar',title:'Agenda',unit:'Arena Futevôlei',description:'Consulte as reservas recebidas pelas integrações e acompanhe os cancelamentos antes de preparar a aula.',
     heading:'Reservas de hoje',columns:['Aluno','Horário','Situação'],rows:[
       ['Bia Santos','07:00','Confirmada'],['Léo Ramos','08:00','Cancelada'],['Ana Lima','16:30','Confirmada'],['Rafa Costa','18:00','Confirmada']]},
   {icon:'users',title:'Alunos',unit:'Arena Futevôlei',description:'Encontre o contato de WhatsApp, consulte o plano de cada aluno e acompanhe o ranking de frequência do mês.',
     heading:'Ranking do mês',columns:['Aluno','Posição','Presenças'],rows:[
       ['Bia Santos','1º','14 aulas'],['Rafa Costa','2º','12 aulas'],['Ana Lima','3º','10 aulas'],['Léo Ramos','4º','8 aulas']]},
-  {icon:'layers',example:'plans',title:'Planos de aula',unit:'Boxe particular',description:'Crie mensalidades e aulas avulsas, registre os pagamentos por Pix e acompanhe o saldo de aulas particulares.',
+  {icon:'layers',title:'Planos de aula',unit:'Boxe particular',description:'Crie mensalidades e aulas avulsas, registre os pagamentos por Pix e acompanhe o saldo de aulas particulares.',
     heading:'Planos da turma',columns:['Aluno','Plano','Saldo'],rows:[
       ['Léo Ramos','Avulsa','1 aula'],['Ana Lima','Mensal','6 aulas'],['Bia Santos','Mensal','4 aulas'],['Rafa Costa','Avulsa','2 aulas']]},
   {icon:'plans',title:'Pagamento online',unit:'Arena Futevôlei',demo:paymentDemo,
@@ -16,12 +16,9 @@ const features = [
 ];
 
 const classes = [
-  {title:'Escolinhas de futevôlei',photo:'turma-futevolei',feature:'calendar',action:'Ver agenda',
-    text:'Antes de montar as duplas, confira quem reservou a aula e quem cancelou.'},
-  {title:'Academias de luta',photo:'jiu-jitsu',feature:'check',action:'Ver check-in',
-    text:'Na troca de turmas, veja quem já fez check-in e confirme a presença pelo celular.'},
-  {title:'Aulas particulares',photo:'boxe',feature:'plans',action:'Ver planos de aula',
-    text:'Terminou o treino? Registre a aula e confira quantas sessões ainda restam para o aluno.'}
+  {title:'Futevôlei',photo:'turma-futevolei',alt:'Treino de futevôlei na areia',visit:'Lucas Reis · TotalPass · 18h02'},
+  {title:'Jiu-jítsu',photo:'jiu-jitsu',alt:'Professor orientando um aluno no tatame',visit:'Caio Dias · Wellhub · 19h01'},
+  {title:'Personal',photo:'boxe',alt:'Aula particular de boxe',visit:'Ana Lima · TotalPass · 07h05'}
 ];
 
 function paymentDemo(panel,{icon,avatar,money}){
@@ -51,42 +48,68 @@ function paymentDemo(panel,{icon,avatar,money}){
   };
 }
 
-function checkinDemo(panel,icon){
-  const status=panel.querySelector('tbody .badge');
-  const message=panel.querySelector('.lp-event');
-  const replay=panel.querySelector('.lp-replay');
+function animateCheckin(panel,render){
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
   let timer;
-  function update(stage,badge,title,subtitle){
+  function update(stage){
     panel.dataset.stage=stage;
-    status.classList.toggle('confirmed',stage==='done');
-    status.textContent=badge;
-    message.innerHTML=`<span>${icon(stage==='done'?'check':'clock')}</span><div><strong>${title}</strong><small>${subtitle}</small></div>`;
-  }
-  function finish(){
-    update('done','Confirmado','Check-in confirmado','Ana Lima · TotalPass');
+    render(stage);
   }
   function play(){
+    observer.disconnect();
     clearTimeout(timer);
-    update('new','Recebido','Novo check-in de Ana Lima','TotalPass · Aguardando presença');
+    if(reduced.matches)return update('done');
+    update('new');
     timer=setTimeout(()=>{
-      update('sending','Validando…','Presença registrada','Enviando confirmação à TotalPass');
-      timer=setTimeout(finish,1600);
+      update('sending');
+      timer=setTimeout(()=>update('done'),1600);
     },1650);
   }
   const observer=new IntersectionObserver(([entry])=>{
     if(!panel.isConnected){observer.disconnect();return;}
     if(entry.intersectionRatio<0.4)return;
-    observer.disconnect();
     play();
   },{threshold:0.4});
-  replay.onclick=()=>{observer.disconnect();play();};
-  if(reduced.matches)finish();
+  if(reduced.matches)update('done');
   else {
-    update('ready','Recebido','Novo check-in de Ana Lima','TotalPass · Aguardando presença');
+    update('ready');
     observer.observe(panel);
   }
-  return ()=>{observer.disconnect();clearTimeout(timer);};
+  return {play,stop:()=>{observer.disconnect();clearTimeout(timer);}};
+}
+
+function checkinDemo(panel,icon){
+  const status=panel.querySelector('tbody .badge');
+  const message=panel.querySelector('.lp-event');
+  const animation=animateCheckin(panel,stage=>{
+    const [badge,title,subtitle]=stage==='done'?['Confirmado','Check-in confirmado','Ana Lima · TotalPass']:
+      stage==='sending'?['Validando…','Presença registrada','Enviando confirmação à TotalPass']:
+      ['Recebido','Novo check-in de Ana Lima','TotalPass · Aguardando presença'];
+    status.classList.toggle('confirmed',stage==='done');
+    status.textContent=badge;
+    message.innerHTML=`<span>${icon(stage==='done'?'check':'clock')}</span><div><strong>${title}</strong><small>${subtitle}</small></div>`;
+  });
+  panel.querySelector('.lp-replay').onclick=animation.play;
+  return animation.stop;
+}
+
+function classDemo(section,icon){
+  const buttons=section.querySelectorAll('button');
+  const figure=section.querySelector('figure');
+  const photo=figure.querySelector('img');
+  const message=figure.querySelector('.lp-event');
+  let selected=classes[0];
+  const animation=animateCheckin(figure,stage=>{
+    const title=stage==='done'?'Check-in validado':stage==='sending'?'Enviando confirmação':'Check-in recebido';
+    message.innerHTML=`<span>${icon(stage==='done'?'check':'clock')}</span><div><strong>${title}</strong><small>${selected.visit}</small></div>`;
+  });
+  buttons.forEach((button,i)=>button.onclick=()=>{
+    selected=classes[i];
+    buttons.forEach(item=>item.setAttribute('aria-pressed',String(item===button)));
+    photo.src=`/${selected.photo}.webp`;
+    photo.alt=selected.alt;
+    animation.play();
+  });
 }
 
 const questions = [
@@ -103,7 +126,7 @@ export function showLanding(app,{brand,icon,avatar,esc,money,signedIn}) {
     <header class="lp-header"><div class="lp-wrap">
       <a href="#inicio" aria-label="fithook, início">${brand}</a>
       <nav aria-label="Sobre o fithook" id="lp-links">
-        <a href="#recursos">Recursos</a><a href="#conexoes">Para quem é</a><a href="#precos">Planos</a><a href="#duvidas">Dúvidas</a>
+        <a href="#recursos">Recursos</a><a href="#conexoes">Na prática</a><a href="#precos">Planos</a><a href="#duvidas">Dúvidas</a>
       </nav>
       <div class="lp-actions">${signedIn?'':'<button data-action="login">Entrar</button>'}${signup('Criar conta')}
         <button class="lp-menu" aria-expanded="false" aria-controls="lp-links" aria-label="Menu"><i></i><i></i></button>
@@ -121,7 +144,10 @@ export function showLanding(app,{brand,icon,avatar,esc,money,signedIn}) {
           <div class="lp-confirm" aria-hidden="true"><span>${icon('check')}</span><div><strong>Check-in confirmado</strong><small>Futevôlei · TotalPass</small></div></div>
         </div>
       </section>
-      <div class="lp-band"><div class="lp-wrap"><span>Integrações com</span><strong class="lp-total">TotalPass</strong><i></i><strong class="lp-well">wellhub</strong></div></div>
+      <div class="lp-band"><div class="lp-wrap"><span>Integrações com</span>
+        <img class="lp-total" src="/totalpass.svg" alt="TotalPass" width="198" height="22"><i></i>
+        <img class="lp-well" src="/wellhub.svg" alt="Wellhub" width="168" height="31">
+      </div></div>
       <section class="lp-wrap lp-section lp-features" id="recursos">
         <div><p class="lp-label">Recursos</p><h2>Sua turma em um só painel.</h2>
           <div class="lp-switch" role="group" aria-label="Explorar recursos">${features.map((f,index)=>`<button data-feature="${index}" aria-pressed="${index===0}">${icon(f.icon)}${f.title}</button>`).join('')}</div>
@@ -130,12 +156,18 @@ export function showLanding(app,{brand,icon,avatar,esc,money,signedIn}) {
         <div class="lp-example"><div class="lp-preview"></div><small>Demonstração com dados fictícios</small></div>
       </section>
       <section class="lp-connect" id="conexoes"><div class="lp-wrap lp-section">
-        <p class="lp-label">O fithook na prática</p><h2>Como você dá aula?</h2>
-        <div class="lp-classes">${classes.map(item=>`<article>
-          <img src="/${item.photo}.webp" loading="lazy" alt="">
-          <h3>${item.title}</h3><p>${item.text}</p>
-          <a href="#recursos" data-example="${item.feature}">${icon(item.feature)}${item.action}</a>
-        </article>`).join('')}</div>
+        <div>
+          <p class="lp-label">O fithook na prática</p>
+          <h2>Você dá aula.<br><em>O fithook valida.</em></h2>
+          <p class="lp-benefit">O aluno faz o check-in no app da TotalPass ou do Wellhub. Com a presença verificada, o fithook envia a confirmação automaticamente. Você segue com o treino.</p>
+          <div class="lp-switch" role="group" aria-label="Ver exemplo por modalidade">
+            ${classes.map((item,i)=>`<button aria-pressed="${i===0}">${item.title}</button>`).join('')}
+          </div>
+        </div>
+        <figure>
+          <img src="/${classes[0].photo}.webp" loading="lazy" alt="${classes[0].alt}">
+          <figcaption><div class="lp-event" role="status" aria-label="Simulação de check-in" aria-atomic="true"></div></figcaption>
+        </figure>
       </div></section>
       <section class="lp-wrap lp-section lp-pricing" id="precos">
         <p class="lp-label">Planos do fithook</p><h2>Escolha o plano da sua equipe.</h2>
@@ -182,13 +214,7 @@ export function showLanding(app,{brand,icon,avatar,esc,money,signedIn}) {
     if(index===0)stopDemo=checkinDemo(panel,icon);
   }
   options.forEach((option,i)=>option.onclick=()=>preview(i));
-  for(const link of root.querySelectorAll('[data-example]')){
-    link.onclick=()=>{
-      const index=features.findIndex(feature=>feature.example===link.dataset.example);
-      preview(index);
-      options[index].focus({preventScroll:true});
-    };
-  }
+  classDemo(root.querySelector('.lp-connect'),icon);
   root.querySelector('.lp-watch').onclick=()=>preview(0);
   preview(0);
 
@@ -197,14 +223,21 @@ export function showLanding(app,{brand,icon,avatar,esc,money,signedIn}) {
     try{
       const response=await fetch('/api/public/plans');
       if(!response.ok)throw new Error();
-      const {plans}=await response.json();
+      const {plans,onboarding}=await response.json();
       if(!root.isConnected)return;
+      const preview=onboarding&&!signedIn;
       offers.innerHTML=plans.length?plans.map(plan=>`<article>
         <h3>${esc(plan.name)}</h3>
-        ${[['monthly_cents','mês'],['annual_cents','ano']].filter(([key])=>plan[key]!==null).map(([key,cycle])=>`<p><strong>${money(plan[key])}</strong> / ${cycle}</p>`).join('')}
-        ${plan.trial_days?`<p>${plan.trial_days} ${plan.trial_days===1?'dia':'dias'} de teste grátis</p>`:''}
-        <ul>${plan.modules.map(name=>`<li>${icon('check')}${esc(name)}</li>`).join('')}</ul>${signup('Criar conta')}
+        ${[['monthly','mês'],['annual','ano']].filter(([key])=>plan[key+'_cents']!==null).map(([key,label],i)=>{
+          const price=`<strong>${money(plan[key+'_cents'])}</strong> / ${label}`;
+          return preview?`<button class="lp-period" data-cycle="${key}" aria-pressed="${i===0}">${price}</button>`:`<p>${price}</p>`;
+        }).join('')}
+        ${plan.trial_days&&(plan.monthly_cents>0||plan.annual_cents>0)?`<p>${plan.trial_days} ${plan.trial_days===1?'dia':'dias'} de teste grátis${[plan.monthly_cents,plan.annual_cents].includes(0)?' no ciclo pago':''}</p>`:''}
+        <ul>${plan.modules.map(name=>`<li>${icon('check')}${esc(name)}</li>`).join('')}</ul>${preview?`<button class="lp-button" data-action="signup" data-offer="${plan.id}">Escolher este plano</button>`:signup('Criar conta')}
         </article>`).join(''):`<div><p>Os planos serão publicados em breve.</p>${signup('Criar conta')}</div>`;
+      for(const button of offers.querySelectorAll('.lp-period'))button.onclick=()=>{
+        for(const other of button.parentElement.querySelectorAll('.lp-period'))other.setAttribute('aria-pressed',String(other===button));
+      };
     }catch{
       offers.innerHTML='<div><p>Não foi possível carregar os planos.</p><button class="lp-button">Tentar novamente</button></div>';
       offers.querySelector('button').onclick=loadPlans;

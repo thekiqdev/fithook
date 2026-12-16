@@ -22,6 +22,7 @@ function lab(t,request) {
   const transaction=fn=>{db.exec('BEGIN');try {fn();db.exec('COMMIT');} catch(err){db.exec('ROLLBACK');throw err;}};
   const env={PISTA_WEBHOOK_ORIGIN:'https://unit.example',PISTA_WEBHOOK_SECRET:'s'.repeat(32),
     PISTA_TOTALPASS_PARTNER_KEY:'erp-test',PISTA_WELLHUB_UNITS:'{"1":123,"2":456}',
+    FITHOOK_TOTALPASS_ENVIRONMENTS:'{"1":"sandbox","2":"production"}',
     PISTA_WELLHUB_TOKEN:'token-test',PISTA_WELLHUB_SIGNING_KEY:'signing-test'};
   return {one,run,ops:setupIntegrations({db,one,run,reject,transaction},env,request)};
 }
@@ -60,7 +61,13 @@ test('TotalPass autentica, recupera cadastro interrompido, deduplica eventos e c
   const send=(event,pathOverride=path)=>ops.receive(pathOverride,Buffer.from(JSON.stringify(event)));
   assert.throws(()=>send({...event,endpoint:'https://other.example/webhook_confirmations/abc'}),{status:400});
   assert.throws(()=>send(event,path.replace('/1/','/2/')),{status:403});
+  assert.equal(ops.info(1,'TotalPass').lastReceived,null);
   send(event);send(event);
+  assert.equal(ops.info(1,'TotalPass').sandbox,true);
+  assert.ok(ops.info(1,'TotalPass').lastReceived>=now);
+  assert.equal(ops.info(2,'TotalPass').lastReceived,null);
+  assert.equal(ops.info(2,'TotalPass').environment,'production');
+  assert.equal(one('SELECT environment FROM operator_events').environment,'sandbox');
   const {id}=one('SELECT id FROM visits');
   assert.equal(one('SELECT count(*) n FROM visits').n,1);
   assert.equal(await ops.attend(2,id),false);

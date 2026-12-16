@@ -1,3 +1,14 @@
+// TotalPass uses the same API host during accreditation. Classify each unit
+// explicitly, without changing credentials or treating unclassified events as paid.
+export function operatorEnvironment(env) {
+  const units=JSON.parse(env.FITHOOK_TOTALPASS_ENVIRONMENTS || '{}');
+  if(!units || typeof units!=='object' || Array.isArray(units) ||
+    Object.entries(units).some(([id,value])=>!/^\d+$/.test(id)||!['production','sandbox'].includes(value)))
+    throw new Error('Confira FITHOOK_TOTALPASS_ENVIRONMENTS.');
+  return (unit,provider)=>provider==='TotalPass' ? units[unit] ?? 'operator'
+    : env.PISTA_WELLHUB_ENV==='production'?'production':'sandbox';
+}
+
 export function createIntegrationSettings(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS totalpass_hook_keys(unit INTEGER PRIMARY KEY REFERENCES private_units(unit), nonce TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS wellhub_gym_settings(unit INTEGER NOT NULL REFERENCES private_units(unit), environment TEXT NOT NULL,
