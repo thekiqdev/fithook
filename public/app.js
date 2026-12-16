@@ -5,6 +5,7 @@ import {firstAccess,realVisit} from './first-access.js';
 import {showForecast} from './forecast.js';
 import {showClosing} from './closing.js';
 import {showInvoices} from './invoices.js';
+import {accountPlan} from './account-plan.js';
 import { maskWhatsApp, whatsappDigits } from './whatsapp.js';
 
 const $ = selector => document.querySelector(selector);
@@ -739,9 +740,9 @@ async function loadBillingSettings(target,env){
     });
   }catch(err){if(target.isConnected)target.innerHTML=`<p role="alert">${esc(err.message)}</p>${btn('reload-directory','Tentar novamente')}`;}
 }
-const billingLabels={creating:'Registrando',review:'Aguardando conferência',pending:'Aguardando cobrança',PENDING:'Aguardando pagamento',CONFIRMED:'Pagamento confirmado',RECEIVED:'Pagamento recebido',OVERDUE:'Pagamento vencido',REFUNDED:'Pagamento estornado',cancelled:'Renovação cancelada'};
 let pixTimer;
 function showPix(target,qr){
+  clearTimeout(pixTimer);
   const area=target.querySelector('.billing-pix');
   const raw=typeof qr.expires==='string'?qr.expires.trim():'';
   // Only a timestamp with an explicit offset identifies an exact cutoff.
@@ -757,9 +758,10 @@ function showPix(target,qr){
       pixTimer=setTimeout(check,Math.min(86400000,Math.max(1,deadline-Date.now())));
     }
   }
-  area.innerHTML=`${qr.image?`<img width="208" height="208" alt="QR Code Pix de teste" src="data:image/png;base64,${esc(qr.image)}">`:''}
+  area.innerHTML=`${qr.image?`<img width="180" height="180" alt="QR Code Pix de teste" src="data:image/png;base64,${esc(qr.image)}">`:''}
+    <div><h3>Pagamento via Pix</h3>
     ${validity?`<small>Válido até ${esc(validity)}</small>`:''}
-    ${qr.code?`<label>Pix copia e cola<input readonly value="${esc(qr.code)}"></label><button class="btn primary" data-copy-pix>Copiar código Pix</button>`:''}`;
+    ${qr.code?`<label>Pix copia e cola<input readonly value="${esc(qr.code)}"></label><button class="btn primary" data-copy-pix>Copiar código Pix</button>`:''}</div>`;
   const copy=area.querySelector('[data-copy-pix]');
   if(copy)copy.onclick=async()=>{
     if(expired()){check();return;}
@@ -768,37 +770,23 @@ function showPix(target,qr){
   };
   check();
 }
-async function loadCheckout(target){
-  try{
-    const [{order},{offers}]=await Promise.all([api('billing/status'),api('billing/plans')]);
-    if(!target.isConnected)return;
-    if(order&&['CONFIRMED','RECEIVED','RECEIVED_IN_CASH'].includes(order.status)&&
-       (state.subscription.onboarding||state.entitlement?.blocked)){
-      await refresh(false);
-      if(!target.isConnected)return;
+function cancelDialog(order){
+  modal('Cancelar renovação de teste?',form(`<p>${esc(order.name)} · ${money(order.cents)} por ${order.cycle==='monthly'?'mês':'ano'}.</p>`,'Confirmar cancelamento'));
+  dialog.querySelector('form').onsubmit=submit(async()=>{await api('billing/cancel',{id:order.id});dialog.close();render();});
+}
+function activateDialog(q){
+  const days=q.cents?q.trial_days:0;
+  const terms=days?`O teste de ${days} ${days===1?'dia':'dias'} começa ao confirmar. Ao final, o acesso depende de pagamento. Não há cobrança automática.`:'Este plano é gratuito.';
+  modal('Confirmar plano',form(`<p><strong>${esc(q.name)} · ${platformCycles[q.cycle]}</strong></p>
+    <p>${money(q.cents)} por ${q.cycle==='monthly'?'mês':'ano'} para toda a conta.</p><p class="sub">${terms}</p>`,days?'Iniciar teste grátis':'Ativar plano'));
+  dialog.querySelector('form').onsubmit=submit(async()=>{
+    try{await api('account-plan',{offer:q.id,cycle:q.cycle,revision:q.revision,accepted:true});}
+    catch(err){
+      if(err.status!==409)throw err;
+      dialog.close();await refresh(true);notice(err.message);return;
     }
-    const active=order&&order.status!=='cancelled';
-    const head=`<a class="settings-back" href="#minha-conta/planos">← Planos da conta</a><div class="heading"><div><h1>${active?'Seu pagamento':'Escolher plano'}</h1><p class="sub">Checkout de teste · nenhuma cobrança real.</p></div></div>`;
-    clearTimeout(pixTimer);
-    if(active){
-      target.innerHTML=head+`<article class="card billing-order"><h2>${esc(order.name)}</h2><p>${platformCycles[order.cycle]} · ${money(order.cents)} · ${order.method==='PIX'?'Pix':'Cartão'}</p>
-        <p role="status"><strong>${esc(billingLabels[order.status]||order.status)}</strong></p><p>Vencimento · ${esc(shortDate(order.due))}</p>
-        ${order.qr?'<div class="billing-pix"></div>':''}
-        <div class="actions"><button class="btn" data-refresh>Atualizar situação</button>${order.canCancel?'<button class="btn small danger" data-cancel>Cancelar renovação</button>':''}</div></article>`;
-      target.querySelector('[data-refresh]').onclick=e=>{e.currentTarget.disabled=true;loadCheckout(target);};
-      if(order.qr)showPix(target,order.qr);
-      const cancel=target.querySelector('[data-cancel]');
-      if(cancel)cancel.onclick=()=>{
-        modal('Cancelar renovação de teste?',form(`<p>${esc(order.name)} · ${money(order.cents)} por ${order.cycle==='monthly'?'mês':'ano'}.</p>`,'Confirmar cancelamento'));
-        dialog.querySelector('form').onsubmit=submit(async()=>{await api('billing/cancel',{id:order.id});dialog.close();render();});
-      };
-      return;
-    }
-    target.innerHTML=head+`<section class="cards plan-grid">${offers.map((q,i)=>`<article class="card plan-card"><h2>${esc(q.name)}</h2>
-      <p>${platformCycles[q.cycle]} · <strong>${money(q.cents)}</strong></p><p class="sub">${q.modules.map(esc).join(' · ')||'Sem módulos incluídos'}</p>
-      <p>Primeiro vencimento · ${esc(shortDate(q.due))}</p><button class="btn primary" data-offer="${i}">Selecionar plano</button></article>`).join('')||'<p>Nenhum plano pago disponível.</p>'}</section>`;
-    target.querySelectorAll('[data-offer]').forEach(b=>{b.onclick=()=>checkoutDialog(offers[Number(b.dataset.offer)]);});
-  }catch(err){if(target.isConnected)target.innerHTML=`<p role="alert">${esc(err.message)}</p>${btn('reload-directory','Tentar novamente')}`;}
+    dialog.close();await refresh(true);notice(days?'Teste grátis iniciado.':'Plano ativado.');
+  });
 }
 function checkoutDialog(q){
   let attempt=crypto.randomUUID();
@@ -1038,34 +1026,26 @@ function accountPage(){
   const tabs=owner?`<nav class="account-tabs" aria-label="Minha conta">${[['account','Resumo'],['subscription','Planos'],['invoices','Faturas']].map(([key,label])=>`<a href="${pageHash[key]}" ${key===page?'aria-current="page"':''}>${label}</a>`).join('')}</nav>`:'';
   const summary=`<section class="panel"><div class="panel-head"><h2>Resumo da conta</h2></div>
     <dl class="invoice-detail"><div><dt>${owner?'Titular':'Usuário'}</dt><dd>${esc(state.account.name)}</dd></div><div><dt>Unidade selecionada</dt><dd>${esc(state.unit.name)}</dd></div>
-    ${owner?`<div><dt>Plano atual</dt><dd>${esc(state.subscription.assignment?.name||'Sem plano vinculado')}</dd></div>`:''}</dl>
+    </dl>
     <div class="account-actions">${state.role==='admin'&&!state.entitlement?.blocked?btn('team','Convidar equipe','small'):''}
       ${state.subscription?.homeGuide===false?btn('show-guide','Mostrar orientações em Hoje','small'):''}
       ${state.subscription?.homeGuide!=null?btn('pilot-shift','Roteiro do turno','small'):''}
       ${btn('logout','Sair da conta','small')}</div></section>`;
-  return `<div class="heading"><div><h1>Minha conta</h1><p class="sub">${esc(name)}</p></div></div>${tabs}${page==='subscription'?subscriptionPage():page==='invoices'?'<div id="invoices-list"></div>':summary}`;
+  const plan=owner&&page!=='invoices'?'<div id="account-plan"></div>':'';
+  return `<div class="heading"><div><h1>Minha conta</h1><p class="sub">${esc(name)}</p></div></div>${tabs}${plan}${page==='subscription'?subscriptionPage():page==='invoices'?'<div id="invoices-list"></div>':summary}`;
 }
 function subscriptionPage(){
   const {assignment,catalog}=state.subscription;
-  const access=state.entitlement;
-  const choose=state.subscription.checkout&&(!access||access.blocked||access.status==='sandbox')?
-    btn('choose-billing',access?.blocked?'Regularizar plano · teste':access?'Ver assinatura de teste':'Escolher plano · teste','primary'):'';
-  const preference=state.subscription.onboarding;
-  if(!assignment&&preference?.checkout_at)return '<section class="card"><h2>Aguardando pagamento</h2><p class="sub">A contratação ainda não foi ativada.</p><div class="actions">'+choose+'<a class="btn" href="#cadastro/plano">Rever escolha</a></div></section>';
-  if(!assignment)return choose+'<section class="card"><h2>Conta sem plano vinculado</h2><p class="sub">Solicite o vínculo de um plano à administração do fithook para contratar módulos adicionais.</p></section>';
-  if(access?.blocked)return `${accessMessage()}<section class="card"><h2>${esc(assignment.name)}</h2>
-    <p>${platformCycles[assignment.cycle]} · ${money(assignment.price_cents)}</p>
-    <p class="sub">Os dados de todas as unidades estão preservados. Consulte seus pagamentos em <a href="#minha-conta/faturas">Faturas</a>.</p>${choose}</section>`;
+  if(!assignment)return '';
+  if(state.entitlement?.blocked)return accessMessage();
   const included=catalog.filter(m=>m.enabled && m.included), extras=catalog.filter(m=>m.extra_cents!==null);
   const offers=catalog.filter(m=>m.enabled && !m.included && m.extra_cents===null);
-  const extraTotal=extras.reduce((total,m)=>total+(m.enabled?m.extra_cents:0),0);
   function section(title,items,kind,empty){
     return `<section class="panel module-section"><div class="panel-head"><h2>${title}</h2></div>${items.length?`<ul class="module-list">${items.map(m=>`<li><span class="module-icon">${icon(m.icon)}</span><div class="module-name"><strong>${esc(m.name)}</strong>
       ${kind==='included'?'':`<small>${m.enabled?money(m.extra_cents??m.price_cents)+' / mês':'Suspenso na plataforma'}</small>`}</div>
       ${kind==='offer'?btn('subscribe-module:'+m.key,'Contratar','small primary'):kind==='extra'?btn('cancel-module:'+m.key,'Cancelar','small'):''}</li>`).join('')}</ul>`:`<p class="sub module-empty">${empty}</p>`}</section>`;
   }
-  return `${accessMessage()}<section class="card"><h2>${esc(assignment.name)}</h2>${choose}<p><strong>${money(assignment.price_cents)}</strong> / ${assignment.cycle==='monthly'?'mês':'ano'}</p>
-    ${extras.length?`<p>Adicionais ativos · ${money(extraTotal)} / mês</p>`:''}</section>
+  return `
     ${section('Incluídos no plano',included,'included','Nenhum módulo ativo incluído.')}
     ${extras.length?section('Adicionais contratados',extras,'extra',''):''}
     ${section('Módulos disponíveis para contratar',offers,'offer','Todos os módulos disponíveis já fazem parte da sua conta.')}`;
@@ -1117,7 +1097,9 @@ function render() {
     signupFlow.selection(progress,state.account.customerName,state.subscription.checkout);
     return;
   }
-  if(progress?.checkout_at&&page==='home')page=state.subscription.checkout?'checkout':'subscription';
+  if(state.subscription&&(page==='checkout'||(progress?.checkout_at&&page==='home'))){
+    page='account';history.replaceState(null,'',pageHash.account);
+  }
   const setup=state.subscription?.setup;
   if(setup?.provider&&!new URLSearchParams(location.search).has('equipe')){
     page='home';
@@ -1135,10 +1117,10 @@ function render() {
     if(m)pages[key]=key==='repasses'?'Financeiro':m.name;
   }
   const accountSection=(page==='account' && state.account) || (state.subscription && ['subscription','invoices'].includes(page));
-  if(!Object.hasOwn(pages,page) && !accountSection && !(page==='history' && hasModule('link')) && !(page==='checkout' && state.subscription?.checkout)){page='home';history.replaceState(null,'',location.pathname+location.search);}
+  if(!Object.hasOwn(pages,page) && !accountSection && !(page==='history' && hasModule('link'))){page='home';history.replaceState(null,'',location.pathname+location.search);}
   const unitOptions=state.units.map(u=>`<option value="${u.id}" ${u.id===unit?'selected':''}>${esc(u.name)}</option>`).join('');
   app.innerHTML=`<div class="layout"><aside class="rail">${brand}<nav class="nav" aria-label="Navegação principal">${Object.entries(pages).map(([key,label])=>`<button data-page="${key}" class="${(page===key || (key==='home' && page==='history'))?'active':''}" ${page===key?'aria-current="page"':''}>${icon(state.modules.find(m=>m.key===key)?.icon??(key==='subscription'?'plans':key))}${esc(label)}</button>`).join('')}</nav>${state.account?`<a class="railfoot account-entry" href="#minha-conta" ${accountSection?'aria-current="location"':''}><span class="avatar">${icon('users')}</span><span><strong>${esc(state.subscription?state.account.customerName:state.account.name)}</strong><small>Minha conta</small></span></a>`:`<div class="railfoot"><span class="avatar">${icon('users')}</span><div>Recepção<small>${roleNames[state.role]}</small></div></div>`}</aside>
-  <main class="main"><header class="top"><label class="unit">${icon('pin')}<select id="unit" aria-label="Selecionar unidade">${unitOptions}${state.account?.customer&&!access?.blocked?'<option value="add">＋ Adicionar unidade</option>':''}</select></label><div class="tools">${state.account?btn('account','Minha conta','small'):'<span class="demo"><i></i>Demonstração</span>'+btn('login','Entrar','small')}</div></header><div class="content">${page==='history'?'<div id="checkin-history"></div>':page==='home'?dashboard():page==='calendar'?agendaPage():page==='users'?students():page==='plans'?plansPage():page==='ranking'?rankingPage():page==='repasses'?payoutsPage():accountSection?accountPage():page==='checkout'?'<section id="billing-checkout" aria-live="polite">Carregando…</section>':connections()}</div></main></div>`;
+  <main class="main"><header class="top"><label class="unit">${icon('pin')}<select id="unit" aria-label="Selecionar unidade">${unitOptions}${state.account?.customer&&!access?.blocked?'<option value="add">＋ Adicionar unidade</option>':''}</select></label><div class="tools">${state.account?btn('account','Minha conta','small'):'<span class="demo"><i></i>Demonstração</span>'+btn('login','Entrar','small')}</div></header><div class="content">${page==='history'?'<div id="checkin-history"></div>':page==='home'?dashboard():page==='calendar'?agendaPage():page==='users'?students():page==='plans'?plansPage():page==='ranking'?rankingPage():page==='repasses'?payoutsPage():accountSection?accountPage():connections()}</div></main></div>`;
   if(page==='home'&&state.subscription?.firstHomePending){
     const subscription=state.subscription;
     api('first-home',{unit}).then(()=>{subscription.firstHomePending=undefined;}).catch(()=>{ /* retry on next refresh */ });
@@ -1147,7 +1129,8 @@ function render() {
   if(page==='history')showHistory($('#checkin-history'),{unit:state.unit,role:state.role,api,esc,providerTag,modal,dialog,notice,filters:historyFilters});
   if(page==='repasses')loadPayouts();
   if(page==='invoices')openInvoiceList(false);
-  if(page==='checkout')loadCheckout($('#billing-checkout'));
+  const plan=$('#account-plan');
+  if(plan)accountPlan(plan,{subscription:state.subscription,access,esc,money,shortDate,icon,api,refresh,showPix,checkoutDialog,activateDialog,cancelDialog,modulesTab:page==='subscription'});
 }
 const selectProvider = (value,privateOption=false) => `<label>Operadora<select name="provider">${(privateOption?['Particular','TotalPass','Wellhub']:['TotalPass','Wellhub']).map(p=>`<option ${p===value?'selected':''}>${p}</option>`).join('')}</select></label>`;
 const studentFields = (v={}) => `${contactFields()}${selectProvider(v.provider||'Particular',true)}<label class="member-field" ${!v.provider?'hidden':''}>Identificador na operadora<input name="member" maxlength="80" ${!v.provider?'disabled':'required'} value="${esc(v.member||'')}" placeholder="Ex. DEMO-107"></label>`;
@@ -1183,8 +1166,7 @@ async function refresh(force=false) {
     return;
   }
   if(data.entitlement?.blocked&&!state?.entitlement?.blocked&&dialog.open)dialog.close();
-  if(data.entitlement?.status==='sandbox'&&(state?.subscription?.onboarding?.checkout_at||state?.entitlement?.blocked)&&page==='checkout'){
-    page='home';history.replaceState(null,'','/');
+  if(data.entitlement?.status==='sandbox'&&(state?.subscription?.onboarding?.checkout_at||state?.entitlement?.blocked)){
     notice('Pagamento de teste confirmado. Acesso liberado.');
   }
   const changed=JSON.stringify(state)!==JSON.stringify(data);
@@ -1292,7 +1274,6 @@ document.addEventListener('click',async e=>{
       return;
     }
     if(action==='reload-directory'){render();return;}
-    if(action==='choose-billing'){page='checkout';history.replaceState(null,'',pageHash.checkout);render();return;}
     if(action==='go-platform-plans'){dialog.close();location.hash='planos-saas';return;}
     if(action==='new-platform-plan' || action==='edit-platform-plan'){platformPlanDialog(arg);return;}
     if(action==='delete-platform-plan'){deletePlatformPlanDialog(arg);return;}

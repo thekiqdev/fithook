@@ -93,18 +93,62 @@ a.student-contact:hover,a.student-contact:focus-visible{background:#e2f5e9}
 .student-contact.unavailable{color:#839188}
 .student-contact .icon{width:23px;height:23px}
 .module-section{margin-top:20px}
-#billing-settings,.billing-order{max-width:42rem}
+#billing-settings{max-width:42rem}
 #billing-settings form,#billing-settings label,.billing-order label{display:grid;gap:.5rem}
 #billing-settings form{gap:1rem;margin-top:1rem}
 #billing-settings input,#billing-settings select,.billing-order input{width:100%;padding:.7rem;border:1px solid var(--line);border-radius:8px;font:inherit}
 .billing-details{border-top:1px solid var(--line);padding-top:.6rem;overflow-wrap:anywhere}
-.billing-order{overflow-wrap:anywhere}
-.billing-order [role=status]{margin-top:.8rem}
-.billing-pix{display:grid;grid-template-columns:minmax(0,1fr);gap:.75rem;margin-top:1rem;padding:1rem 0;border-block:1px solid var(--line)}
-.billing-pix img{max-width:100%;object-fit:contain;justify-self:center}
-.billing-pix small{text-align:center;color:var(--sub)}
-.billing-pix input{min-width:0}
-.billing-order .actions{margin-top:1rem;flex-wrap:wrap}
+.billing-order{overflow-wrap:anywhere;padding:18px 24px}
+.billing-pix{display:flex;align-items:center;gap:26px;border-bottom:1px solid var(--line);padding-bottom:18px;margin-bottom:15px}
+.billing-pix img{max-width:100%;object-fit:contain}
+.billing-pix>div{flex:1;min-width:0}
+.billing-pix h3{font-size:1.17rem}
+.billing-pix small{display:block;color:var(--sub);margin-top:4px}
+.billing-pix label{margin:14px 0 10px;font-size:.9rem}
+.billing-pix input{min-width:0;background:#f7f9f5}
+.billing-order .actions{display:flex;justify-content:space-between}
+#account-plan{display:grid;gap:16px;margin-bottom:20px;overflow-wrap:anywhere;grid-template-columns:minmax(0,1fr)}
+.membership{background:#163326;border-radius:18px;color:#fff;display:grid;grid-template-columns:1.15fr 1fr;overflow:hidden}
+.membership-info,.membership-dates{padding:26px 30px;min-width:0}
+.membership-info{background:repeating-radial-gradient(ellipse at 135% 145%,transparent 0 12px,#c4f66712 13px 14px,transparent 15px 18px) right bottom / 44% 100% no-repeat}
+.membership-top,.membership-dates p,.membership-options li{display:flex;align-items:center;gap:8px}
+.membership-top{color:#dceddf;font-weight:600;font-size:.93rem;flex-wrap:wrap}
+.membership .icon{width:20px;height:20px;color:var(--lime)}
+.membership-badge{background:var(--lime);color:#163326;border-radius:18px;padding:4px 11px;font-weight:700;font-size:.8rem}
+.membership-badge.attention{background:#ffe6b2;color:#744111}
+.membership-info h2{font-size:clamp(1.9rem,3vw,2.6rem);line-height:1.12;letter-spacing:-.045em;margin:18px 0 6px;color:#fff}
+.membership-price{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
+.membership-price strong{font-size:1.45rem;letter-spacing:-.035em}
+.membership-info .membership-price span,.membership small{color:#c8ddcf}
+.membership small{display:block;margin-top:6px;font-size:.87rem}
+.membership-dates{background:#0b211a55;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;border-left:1px solid #ffffff21}
+.membership-dates p{font-size:.94rem;color:#dceddf}
+.membership-dates>strong{font-size:1.45rem;letter-spacing:-.027em;margin-top:10px}
+.membership-dates .actions{margin-top:22px;gap:16px}
+.membership-dates a{color:var(--lime);font-size:.92rem;font-weight:600;text-underline-offset:4px}
+.membership-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:16px;padding:0 22px 22px}
+.membership-options article{display:flex;flex-direction:column;background:#f7faf4;border:1px solid var(--line);border-radius:14px;padding:20px;min-width:0}
+.membership-options h3{font-size:1.4rem;letter-spacing:-.035em;margin:6px 0 12px}
+.membership-options small,.membership-options p,.membership-options .membership-price span{color:var(--sub)}
+.membership-options p{font-size:.9rem;margin-top:5px}
+.membership-options ul{list-style:none;padding:14px 0 0;margin:16px 0 22px;border-top:1px solid var(--line);display:grid;gap:8px}
+.membership-options .icon{width:17px;height:17px;color:#47732f;flex-shrink:0}
+.membership-options .btn{margin-top:auto}
+.membership-options .btn:disabled{background:#e5eae2;border-color:#e0e6dc;color:#4a5c4d;opacity:1}
+.membership-empty h2{margin-top:0}
+.membership-loading{padding:12px}
+@media(max-width:920px){
+  .membership{grid-template-columns:minmax(0,1fr)}
+  .membership-info,.membership-dates{padding:20px}
+  .membership-dates{border:0;border-top:1px solid #ffffff21}
+  .membership-dates .actions{margin-top:16px}
+}
+@media(max-width:600px){
+  .billing-pix{flex-direction:column;gap:12px}
+  .billing-pix>div,.billing-pix button{width:100%}
+  .membership-options{padding:0 14px 14px}
+  .billing-order{padding:16px}
+}
 [data-card][hidden]{display:none}
 .billing-card-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.6rem}
 .plan-catalog-foot{flex-wrap:wrap}

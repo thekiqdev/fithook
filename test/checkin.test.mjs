@@ -376,6 +376,9 @@ test('primeira visita, presença, repetição, convites e isolamento entre unida
     assert.equal(initial.subscription.onboarding.complete,false);
     assert.equal((await request('signup-preference',preference,staff.cookie)).status,403);
     assert.equal((await request('signup-confirm',{...preference,accepted:true},staff.cookie)).status,403);
+    assert.equal((await request('account-plan',{...preference,accepted:true},staff.cookie)).status,403);
+    assert.equal((await request('account-plan?unit='+privateUnit,{...preference,accepted:true},relogin.cookie)).status,403);
+    assert.equal((await write('account-plan',{...preference,accepted:true})).status,409);
     const defer={provider:'TotalPass',signupUnit:privateUnit,action:'later'};
     assert.equal((await request('home-guide',{unit:privateUnit,show:false},staff.cookie)).status,403);
     assert.equal((await write('home-guide',{unit:privateUnit,show:false})).status,403);

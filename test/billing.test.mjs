@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { migrateBilling, setupBilling } from '../billing.mjs';
+import { migrateInvoiceIndex } from '../invoices.mjs';
 
 test('checkout sandbox, configuração protegida, repetição segura e conciliação do webhook',async t=>{
   const db=new DatabaseSync(':memory:');
@@ -15,6 +16,7 @@ test('checkout sandbox, configuração protegida, repetição segura e concilia�
     CREATE TABLE platform_plan_modules(plan INTEGER,module TEXT);
     CREATE TABLE platform_modules(key TEXT,name TEXT,enabled INTEGER);`);
   migrateBilling(db);
+  migrateInvoiceIndex(db);
   const one=(s,...a)=>db.prepare(s).get(...a),run=(s,...a)=>db.prepare(s).run(...a);
   const shared={one,run,query:(s,...a)=>db.prepare(s).all(...a),reject:(n,m)=>{throw Object.assign(new Error(m),{status:n});},
     transaction:fn=>{db.exec('BEGIN');try{const value=fn();db.exec('COMMIT');return value;}catch(e){db.exec('ROLLBACK');throw e;}}};
@@ -65,6 +67,20 @@ test('checkout sandbox, configuração protegida, repetição segura e concilia�
   await assert.rejects(api.checkout(1,body),{status:503});
   const pix=await api.checkout(1,body);
   assert.equal(pix.qr.code,'PIX-TESTE');assert.equal(count,1);
+  assert.equal(pix.charge.open,true);
+  assert.equal(pix.charge.due,pix.due);
+  assert.equal(api.scheduledCharge(1),null);
+  assert.equal(api.scheduledCharge(2,'sandbox'),null);
+  run(`INSERT INTO billing_orders(id,owner,plan,name,cycle,cents,method,modules,due,accepted_at,status,environment)
+       VALUES('real-test',2,1,'Base','monthly',1990,'PIX','[]','2099-05-10',1,'pending','production')`);
+  run("INSERT INTO billing_invoices VALUES('future','real-test','2099-05-10',1990,'PENDING',1),('prior','real-test','2020-04-01',1990,'OVERDUE',1)");
+  assert.deepEqual(api.scheduledCharge(2),{due:'2020-04-01',cents:1990,method:'PIX',open:true,late:true});
+  assert.equal(api.enabled(2),false);
+  assert.equal(api.scheduledCharge(2,'sandbox'),null);
+  run("UPDATE billing_invoices SET status='RECEIVED' WHERE payment='prior'");
+  assert.equal(api.scheduledCharge(2).due,'2099-05-10');
+  run("UPDATE billing_orders SET status='cancelled' WHERE id='real-test'");
+  assert.equal(api.scheduledCharge(2),null);
   const notification=JSON.stringify({id:'evt_1&123',event:'PAYMENT_RECEIVED',payment:{id:'pay_1',subscription:sub.id}});
   assert.throws(()=>api.receive('sandbox','outro',notification),{status:403});
   paid=true;
@@ -74,7 +90,13 @@ test('checkout sandbox, configuração protegida, repetição segura e concilia�
   assert.ok(one('SELECT processed FROM billing_events').processed);
   assert.equal(one('SELECT status FROM billing_invoices').status,'RECEIVED');
   assert.equal((await api.status(1)).qr,undefined);
+  assert.equal(api.scheduledCharge(1,'sandbox'),null);
+  run("UPDATE forecast_terms SET next_due='2099-05-11' WHERE order_id=?",pix.id);
+  assert.deepEqual(api.scheduledCharge(1,'sandbox'),{due:'2099-05-11',cents:1990,method:'PIX',late:false,open:false});
+  run("UPDATE forecast_terms SET end_day='2099-04-11' WHERE order_id=?",pix.id);
+  assert.equal(api.scheduledCharge(1,'sandbox'),null);
   await api.cancel(1,pix.id);
+  assert.equal(api.scheduledCharge(1,'sandbox'),null);
   assert.equal(await api.status(1),null);
   await assert.rejects(api.checkout(1,body),{status:409});
   const fields={number:'4444444444444444',month:'12',year:String(new Date().getFullYear()+1),ccv:'123'};

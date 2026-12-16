@@ -88,7 +88,7 @@ export function signupScreens({app,brand,esc,icon,money,submit,api,refresh,creat
       const [index,cycle]=rate.split('-'),p=offers[index];
       try{
         const result=await api('signup-confirm',{offer:p.id,cycle,revision:p.revision,checkoutAt:progress.checkout_at,accepted:true});
-        history.replaceState(null,'',result.checkout?'/#checkout':'/');
+        history.replaceState(null,'',result.checkout?'/#minha-conta':'/');
       }catch(err){
         if(err.status!==409)throw err;
         const message=err.message;

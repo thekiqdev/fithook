@@ -44,6 +44,7 @@ try{
     await check('/healthz',200,null,{Host:'127.0.0.1'});
     await check('/',200);
     await check('/app.js',200);
+    await check('/account-plan.js',200);
     await check('/favicon.svg',200);
     await check('/favicon.ico',200);
     await check('/apple-touch-icon.png',200);

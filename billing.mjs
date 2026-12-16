@@ -44,7 +44,21 @@ export function setupBilling({one,run,query,transaction,reject,onboarding},env=p
   }
   const hookUrl=(e,requestOrigin)=>resolveOrigin(requestOrigin)+'/hooks/payments/'+e;
   const setting=e=>one('SELECT * FROM billing_settings WHERE env=?',e);
-  const order=owner=>one('SELECT * FROM billing_orders WHERE owner=? AND '+activeOrder,owner);
+  const order=owner=>one("SELECT * FROM billing_orders WHERE environment='sandbox' AND owner=? AND "+activeOrder,owner);
+  function scheduledCharge(owner,environment='production'){
+    const day=today.format(Date.now());
+    const active=one(`SELECT o.id,o.cents,o.method,t.next_due,t.end_day FROM billing_orders o
+      LEFT JOIN forecast_terms t ON t.order_id=o.id
+      WHERE o.owner=? AND o.environment=? AND o.status NOT IN ('failed','cancelled')`,owner,environment);
+    if(!active)return null;
+    const bill=one(`SELECT cents,due,status FROM billing_invoices WHERE order_id=?
+      AND status IN ('PENDING','OVERDUE') ORDER BY due,payment LIMIT 1`,active.id);
+    if(bill)return {due:bill.due,cents:bill.cents,method:active.method,open:true,late:bill.status==='OVERDUE'||bill.due<day};
+    const due=active.next_due;
+    if(!due||due<day||(active.end_day&&due>active.end_day)||
+       one('SELECT 1 FROM billing_invoices WHERE order_id=? AND due=?',active.id,due))return null;
+    return {due,cents:active.cents,method:active.method,open:false,late:false};
+  }
   const editing=new Set(),working=new Set();
   function ensureMaster(){
     if(master.length===32)return;
@@ -203,7 +217,7 @@ export function setupBilling({one,run,query,transaction,reject,onboarding},env=p
     }finally{processing=false;}
   }
   const enabled=owner=>!!one(`SELECT 1 FROM billing_settings WHERE env='sandbox' AND ready=1 AND
-    (pilot=? OR EXISTS(SELECT 1 FROM billing_orders WHERE owner=? AND ${activeOrder}))`,owner,owner);
+    (pilot=? OR EXISTS(SELECT 1 FROM billing_orders WHERE owner=? AND environment='sandbox' AND ${activeOrder}))`,owner,owner);
   const revision=owner=>one(`SELECT MAX(e.rowid) AS id FROM billing_events e JOIN billing_orders o
     ON o.id=e.order_id WHERE e.env='sandbox' AND o.owner=? AND e.processed IS NOT NULL`,owner)?.id??0;
   function sandbox(owner){
@@ -253,10 +267,12 @@ export function setupBilling({one,run,query,transaction,reject,onboarding},env=p
     const payments=(page.data||[]).filter(p=>recordInvoice({...o,subscription:id},p))
       .sort((a,b)=>String(a.dueDate).localeCompare(String(b.dueDate)));
     const current=payments.filter(p=>p.dueDate<=today.format(Date.now())).at(-1) || payments[0];
+    result.charge=scheduledCharge(owner,'sandbox');
     if(!current)return {...result,status:'pending',canCancel:true};
     result.status=current.status;result.due=current.dueDate;result.canCancel=true;
-    if(o.method==='PIX' && ['PENDING','OVERDUE'].includes(current.status)){
-      const qr=await api('/payments/'+encodeURIComponent(current.id)+'/pixQrCode');
+    const pending=payments.find(p=>!p.deleted&&['PENDING','OVERDUE'].includes(p.status)&&p.dueDate===result.charge?.due);
+    if(o.method==='PIX' && pending && result.charge.open){
+      const qr=await api('/payments/'+encodeURIComponent(pending.id)+'/pixQrCode');
       result.qr={image:qr.encodedImage,code:qr.payload,expires:qr.expirationDate};
     }
     return result;
@@ -315,5 +331,5 @@ export function setupBilling({one,run,query,transaction,reject,onboarding},env=p
     await api('/subscriptions/'+encodeURIComponent(o.subscription),'DELETE');
     run("UPDATE billing_orders SET status='cancelled' WHERE id=?",id);
   }
-  return {settings,sync,rotateMaster,receive,reconcile,enabled,revision,offers,status,checkout,cancel,statementPage,hasOrder:owner=>!!order(owner)};
+  return {settings,sync,rotateMaster,receive,reconcile,enabled,revision,offers,status,scheduledCharge,checkout,cancel,statementPage,hasOrder:owner=>!!order(owner)};
 }

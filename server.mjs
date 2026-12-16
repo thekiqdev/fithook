@@ -178,6 +178,7 @@ function state(unit, units, account, role) {
   return {unit:{...unit,enrollment:has('users')?unit.enrollment:0},units,account,role,entitlement,
     modules:catalog.filter(m=>has(m.key) && (m.key!=='repasses'||role==='admin')).map(({key,name,icon})=>({key,name,icon})),
     subscription:canManage?{assignment:platformPlans.assigned(customer),onboarding:progress,
+      charge:billing.scheduledCharge(customer),
       checkout:billing.enabled(customer)&&(localPilot||(!progress&&!entitlement)||billing.hasOrder(customer)),billingRevision:billing.revision(customer),
       setup:has('link')?onboarding.connections(customer,unit.id):null,
       homeGuide:entitlement&&!entitlement.blocked?onboarding.homeGuide(customer,unit.id):null,
@@ -199,6 +200,7 @@ async function readBody(req,limit) {
   reject(400,'Dados inválidos.');
 }
 const files = {
+  '/account-plan.js':['account-plan.js','text/javascript'],
   '/favicon.ico':['favicon.ico','image/x-icon'],
   '/favicon.svg':['favicon.svg','image/svg+xml'],
   '/apple-touch-icon.png':['apple-touch-icon.png','image/png'],
@@ -384,12 +386,13 @@ async function handle(req,res) {
     const access=units.find(u=>u.id===selected);
     if (!access) reject(403,'Você não tem acesso a esta unidade.');
     const unit=unitById(access.id), role=access.role || 'demo';
-    if(post&&['/api/signup-preference','/api/signup-confirm'].includes(url.pathname)){
+    if(post&&['/api/signup-preference','/api/signup-confirm','/api/account-plan'].includes(url.pathname)){
       if(!account?.customer||account.id!==modules.owner(unit.id)||role!=='admin')
         reject(403,'Somente o titular pode escolher um plano.');
-      if(url.pathname==='/api/signup-confirm'){
+      if(url.pathname!=='/api/signup-preference'){
         if(pauseSignups)reject(409,pausedMessage);
-        return json(200,onboarding.confirm(account.id,body,billing.enabled(account.id)));
+        const fromAccount=url.pathname==='/api/account-plan';
+        return json(200,onboarding.confirm(account.id,body,!fromAccount&&billing.enabled(account.id),fromAccount));
       }
       return json(200,onboarding.save(account.id,body));
     }

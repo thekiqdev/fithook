@@ -35,6 +35,24 @@ function pilot(t,days,price=1990,time=Date.now()){
   return {...store,plans,modules,onboarding,choice,spec,id,advance:n=>{time+=n;}};
 }
 
+test('Minha conta contrata uma vez, sem repetir o cadastro e sem iniciar o teste antes de confirmar',t=>{
+  const ctx=pilot(t,7);
+  const {onboarding:o,choice,one,plans,run}=ctx;
+  run('DELETE FROM signup_preferences WHERE customer=1');
+  assert.throws(()=>o.confirm(1,{...choice(),revision:'antiga'},false,true),{status:409});
+  assert.throws(()=>o.confirm(1,{...choice(),accepted:false},false,true),{status:400});
+  assert.equal(o.progress(1),null);
+  assert.equal(plans.assigned(1),null);
+  o.confirm(1,choice('annual'),false,true);
+  const initial=o.access(1);
+  assert.equal(initial.remaining,7);
+  assert.equal(plans.assigned(1).price_cents,19980);
+  assert.equal(o.connections(1,1),null);
+  assert.throws(()=>o.confirm(1,choice(),false,true),{status:409});
+  assert.equal(o.access(1).end,initial.end);
+  assert.equal(one('SELECT count(*) n FROM billing_orders').n,0);
+});
+
 test('cadastro público permite teste e plano gratuito sem liberar o sandbox como pagamento',t=>{
   const ctx=pilot(t,0);
   const {choice,plans,id,spec,modules,one}=ctx;

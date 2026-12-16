@@ -84,13 +84,13 @@ export function setupOnboarding({one,run,transaction,reject},plans,modules,local
       return {ok:true};
     });
   }
-  function activate(customer,plan,cycle,price,days,time){
+  function activate(customer,plan,cycle,price,days,time,setupConnections=true){
     const end=days?time+days*day:null;
     run('INSERT INTO signup_terms(customer,started_at,trial_days,activation) VALUES(?,?,?,?)',
       customer,time,days,days?'trial':price?'sandbox':'free');
     run('INSERT INTO customer_plan_assignments(customer,plan,cycle,price_cents,trial_ends) VALUES(?,?,?,?,?)',
       customer,plan,cycle,price,end);
-    if(modules.available(modules.forCustomer(customer),'link')){
+    if(setupConnections&&modules.available(modules.forCustomer(customer),'link')){
       run(`INSERT INTO signup_connections(unit) SELECT unit FROM unit_registrations
         WHERE account=? ORDER BY created_at,unit LIMIT 1`,customer);
     }
@@ -153,8 +153,14 @@ export function setupOnboarding({one,run,transaction,reject},plans,modules,local
       run('UPDATE signup_connections SET '+column+'=? WHERE unit=?',ready?'connected':'later',unit);
     });
   }
-  function confirm(customer,body,checkoutEnabled){
+  function confirm(customer,body,checkoutEnabled,fromAccount=false){
     return transaction(()=>{
+      if(fromAccount){
+        if(plans.assigned(customer)||one('SELECT 1 FROM signup_terms WHERE customer=?',customer)||
+           one('SELECT 1 FROM signup_preferences WHERE customer=?',customer))
+          reject(409,'Confira o plano atual da conta.');
+        start(customer,{});
+      }
       const current=progress(customer);
       if(!current)reject(409,'Confira o plano atual da conta.');
       if((body.checkoutAt??null)!==current.checkout_at)
@@ -172,7 +178,7 @@ export function setupOnboarding({one,run,transaction,reject},plans,modules,local
       run('UPDATE signup_preferences SET offer=?,cycle=?,revision=?,saved_at=?,checkout_at=? WHERE customer=?',
         offer.id,cycle,offer.revision,time,checkout?Math.max(time,(current.checkout_at??0)+1):null,customer);
       const plan=one('SELECT id FROM platform_plans WHERE public_id=?',offer.id).id;
-      if(!checkout)activate(customer,plan,cycle,cents,days,time);
+      if(!checkout)activate(customer,plan,cycle,cents,days,time,!fromAccount);
       return {checkout};
     });
   }
