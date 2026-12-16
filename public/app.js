@@ -709,13 +709,22 @@ async function loadBillingSettings(target,env){
   try{
     const [s,{customers}]=await Promise.all([api('admin/payments/'+env),api('admin/accounts')]);
     if(!target.isConnected)return;
+    const proxyMode={direct:'Conexão direta',fixed:'IP fixo',dns:'Automático via DNS'}[s.proxyMode];
+    const proxyIssue={
+      missing:'Configure FITHOOK_BILLING_PROXY_HOST no backend.',
+      invalid:'Use o nome interno do frontend, sem protocolo nem porta.',
+      unresolved:'O DNS não localizou o frontend na rede privada. Confira FITHOOK_BILLING_PROXY_HOST.',
+      mismatch:'A conexão não veio do frontend esperado. Confira a rede e o destino FITHOOK_BACKEND.',
+      header:'O proxy precisa encaminhar o IP do visitante em X-Real-IP.'
+    }[s.proxyIssue];
     target.innerHTML=`<label>Ambiente<select id="billing-env"><option value="sandbox">Sandbox</option><option value="production">Produção</option></select></label>
       <form><label>Chave de API<input type="password" name="key" autocomplete="new-password" maxlength="2048" ${s.configured?'':'required'} placeholder="${s.configured?'•••••••• · Preencha para substituir':'Cole a chave deste ambiente'}"></label>
       <label>E-mail de alertas<input type="email" required name="email" value="${esc(s.email)}"></label>
       ${env==='sandbox'?`<label>Conta piloto<select name="pilot"><option value="">Checkout desativado</option>${customers.map(c=>`<option value="${c.id}" ${s.pilot===c.id?'selected':''}>${esc(c.name)} · ${esc(c.email)}</option>`).join('')}</select></label>`:`<label class="check"><input type="checkbox" name="live" ${s.live?'checked':''} ${s.secure?'':'disabled'}>Liberar novas assinaturas com cobranças reais</label>
       <p class="sub">${s.secure?'Confira o IP do proxy para cartão e a elegibilidade ao Pix Automático antes de liberar. Desmarcar preserva as assinaturas existentes.':'Configure a origem pública HTTPS para liberar pagamentos reais.'}</p>`}
       <div class="billing-details"><p>Credencial · ${s.configured?'Validada':'Pendente'}</p><p>Webhook · ${s.ready?'Configurado':'Pendente'}</p>
-      <p>IP para cartão · ${s.cardReady?'Recebido':'Indisponível. Confira FITHOOK_BILLING_PROXY_IP e X-Real-IP.'}</p>
+      <p>IP para cartão · ${s.cardReady?'Recebido':'Indisponível'}${proxyMode?' · '+proxyMode:''}</p>
+      ${proxyIssue?`<small>${proxyIssue}</small>`:''}
       <p>Último evento · ${s.lastEvent?esc(new Date(s.lastEvent).toLocaleString('pt-BR')):'Aguardando'}</p>
       ${s.url?`<small>Webhook · ${esc(s.url)}</small>`:'<p>O webhook usará o endereço atual do servidor ao salvar. Em produção, configure PISTA_PUBLIC_ORIGIN.</p>'}
       <p>Chave de cifragem · ${s.keyReady?(s.keyManaged?'Definida no ambiente':'Gerada automaticamente'):'Pendente'}</p>

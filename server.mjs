@@ -4,7 +4,7 @@ import { setupPlans } from './plans.mjs';
 import { setupPlatformPlans } from './platform-plans.mjs';
 import { setupModules } from './platform-modules.mjs';
 import { setupBilling } from './billing.mjs';
-import { isIP } from 'node:net';
+import { billingProxy } from './billing-proxy.mjs';
 import { forecast } from './forecast.mjs';
 import { setupLedger } from './ledger.mjs';
 import { setupHistory, exportHistory, visitStatus } from './history.mjs';
@@ -35,11 +35,7 @@ const publicOrigin=process.env.PISTA_PUBLIC_ORIGIN;
 const pauseSignups=process.env.FITHOOK_PAUSE_SIGNUPS==='1';
 const pausedMessage='Novas contratações estão pausadas. Quem já tem conta pode entrar normalmente.';
 const proxyMode = process.env.FITHOOK_HTTPS_PROXY === '1';
-function payerIp(req){
-  const peer=req.socket.remoteAddress?.replace(/^::ffff:/,'');
-  const ip=proxyMode?(peer&&peer===process.env.FITHOOK_BILLING_PROXY_IP?req.headers['x-real-ip']:null):peer;
-  return typeof ip==='string'&&isIP(ip)?ip:null;
-}
+const inspectProxy=billingProxy();
 let tls;
 if (proxyMode || publicOrigin || process.env.PISTA_TLS_CERT_FILE || process.env.PISTA_TLS_KEY_FILE) {
   if (!publicOrigin || !publicOrigin.startsWith('https://') || new URL(publicOrigin).origin !== publicOrigin)
@@ -309,7 +305,8 @@ async function handle(req,res) {
       accounts.requirePlatform(account);
       const env=billingSettings[1];
       const settings=post?await billing.sync(env,body,account.id,url.origin):billing.settings(env,url.origin);
-      return json(200,{...settings,cardReady:!!payerIp(req)});
+      const {ip,mode,reason}=await inspectProxy(req);
+      return json(200,{...settings,cardReady:!!ip,proxyMode:mode,proxyIssue:reason});
     }
     if (!post && url.pathname==='/api/admin/units') return json(200,{units:accounts.directory(account)});
     const planRoute=url.pathname.match(/^\/api\/admin\/plans(?:\/([1-9]\d*)(\/delete)?)?$/);
@@ -408,11 +405,16 @@ async function handle(req,res) {
       if(!account?.customer || account.id!==modules.owner(unit.id))reject(403,'Somente o titular pode acessar pagamentos.');
       const customer=account.id;
       if(!post && url.pathname==='/api/billing/invoices')return json(200,listInvoices(shared,customer,url.searchParams));
-      if(!post && url.pathname==='/api/billing/plans')return json(200,{offers:billing.offers(customer).map(q=>({...q,cardReady:!!payerIp(req)}))});
+      if(!post && url.pathname==='/api/billing/plans'){
+        const offers=billing.offers(customer);
+        const cardReady=offers.length>0&&!!(await inspectProxy(req)).ip;
+        return json(200,{offers:offers.map(q=>({...q,cardReady}))});
+      }
       if(!post && url.pathname==='/api/billing/status')return json(200,{order:await billing.status(customer)});
       if(post && url.pathname==='/api/billing/checkout'){
         if(pauseSignups&&!platformPlans.assigned(customer)&&!billing.hasOrder(customer))reject(409,pausedMessage);
-        return json(200,{order:await billing.checkout(customer,body,payerIp(req))});
+        const ip=body.method==='CREDIT_CARD'?(await inspectProxy(req)).ip:null;
+        return json(200,{order:await billing.checkout(customer,body,ip)});
       }
       if(post && url.pathname==='/api/billing/pix-mode'){
         return json(200,{order:await billing.switchPix(customer,body)});

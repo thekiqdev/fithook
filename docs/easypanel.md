@@ -22,13 +22,18 @@ PORT=4173
 PISTA_LISTEN_ADDRESS=0.0.0.0
 PISTA_DATA_DIR=/data
 FITHOOK_HTTPS_PROXY=1
+FITHOOK_BILLING_PROXY_HOST=tasks.agenciadev_fithook-front
 PISTA_PUBLIC_ORIGIN=https://fithook.com.br
 PISTA_WEBHOOK_ORIGIN=https://fithook.com.br
 ```
 
 Use as origens por extenso, sem barra final. A variável `$(PRIMARY_DOMAIN)` do backend pode continuar apontando para o endereço antigo do Easypanel. O backend verifica o host da requisição e a origem das operações de escrita. Uma divergência pode gerar **Endereço inválido** ou **Origem inválida**.
 
-Preserve os valores existentes das integrações, o segredo dos webhooks e a chave de cifragem. As linhas comentadas do exemplo são opcionais. As chaves do Asaas são configuradas pelo superadmin. Se usar cartão de teste, confira o [IP do proxy que chega ao backend](memoria-pagamentos.md) após incluir o Nginx. O frontend deve receber o IP real verificado pela borda. O valor antigo pode ter mudado.
+Preserve os valores existentes das integrações, o segredo dos webhooks e a chave de cifragem. As linhas comentadas do exemplo são opcionais. As chaves do Asaas são configuradas pelo superadmin.
+
+**Cartão com IP dinâmico.** Substitua `FITHOOK_BILLING_PROXY_IP` por `FITHOOK_BILLING_PROXY_HOST` no backend uma única vez. Use o nome do frontend conforme o exemplo acima, sem porta. O [DNS do Docker Swarm](https://docs.docker.com/engine/swarm/networking/) retorna os endereços das réplicas em execução pelo prefixo `tasks.`. O backend consulta esses registros na rede privada ao verificar o cartão e novamente antes de enviar a assinatura. O nome tem precedência sobre o IP fixo. Se a consulta falhar, o cartão fica indisponível até que a origem possa ser confirmada. O Pix continua independente.
+
+Use a rede privada do projeto e permita acesso ao frontend somente pela borda confiável que substitui `X-Real-IP` pelo IP verificado do visitante. Mantenha o backend interno. Em uma instalação sem Swarm, use o alias DNS privado exclusivo de cada contêiner nos dois exemplos, sem o prefixo `tasks.`. A descoberta utiliza o DNS Docker em `127.0.0.11` e endereços IPv4 privados.
 
 O backend aplica as migrações na inicialização. Para executar a migração manualmente na shell da nova versão, use `npm run migrate`. Não crie outro volume ou outra instância de banco para o frontend.
 
@@ -39,10 +44,10 @@ O backend aplica as migrações na inicialização. Para executar a migração m
 
 ```dotenv
 FITHOOK_PUBLIC_HOST=fithook.com.br
-FITHOOK_BACKEND=agenciadev_fithook:4173
+FITHOOK_BACKEND=tasks.agenciadev_fithook:4173
 ```
 
-O segundo valor é um exemplo para o projeto `agenciadev` e serviço `fithook`. Confirme o nome interno do App existente ou ajuste o valor. Use somente `host:porta`. O domínio externo antigo e o endereço do próprio frontend não servem como destino. Mantenha todas as credenciais no backend.
+O segundo valor é um exemplo para o projeto `agenciadev` e serviço `fithook`. O prefixo `tasks.` encaminha a requisição diretamente ao contêiner do backend para preservar o IP de origem do Nginx. Antes de mudar um destino em uso, confira com `getent hosts tasks.agenciadev_fithook` no terminal do frontend. Se não houver resposta, mantenha o destino funcional e confira o nome do serviço e a rede. Mantenha todas as credenciais no backend.
 
 3. Em **Domains**, configure `fithook.com.br` como principal, caminho `/`, HTTPS habilitado, destino interno **HTTP** na porta **8080**. Configure também `www.fithook.com.br` com o mesmo destino e certificado HTTPS se for usar o redirecionamento. O Nginx responde com 308 para o domínio principal.
 4. Se o domínio já estiver atribuído ao backend, transfira a rota para o frontend durante a troca. Evite manter duas rotas para o mesmo host e caminho. A porta 4173 fica na rede interna.
@@ -57,6 +62,7 @@ O segundo valor é um exemplo para o projeto `agenciadev` e serviço `fithook`. 
 | [Sessão em janela anônima](https://fithook.com.br/api/state) | HTTP 401 antes do login |
 | [www](https://www.fithook.com.br/) | Redirecionamento para o domínio principal se o alias estiver configurado |
 | Conta existente | Login, unidades, planos e dados preservados |
+| Superadmin → Configurações → Integrações → Pagamentos → Asaas | IP para cartão · Recebido · Automático via DNS |
 
 Um 502 na API com `/healthz` funcionando pede conferência do nome interno, porta, rede e logs do backend. Um 421 indica que o host chegou ao Nginx sem corresponder ao domínio configurado. O domínio automático do frontend só funciona se for o host configurado. Um 403 com **Endereço inválido** pede conferência de `PISTA_PUBLIC_ORIGIN` e `FITHOOK_PUBLIC_HOST`.
 
@@ -68,6 +74,6 @@ Se o frontend falhar, o backend também serve a interface. Como contingência, t
 
 Publique primeiro o backend e depois o frontend da mesma revisão. Confira se `/api/public/plans` responde com `onboarding` igual a `true`. Em janela anônima, clique em **Criar conta** e confirme a abertura de `/#cadastro`. O fluxo é habilitado por padrão. Em **Superadmin → Planos**, publique uma opção gratuita ou com dias de teste e inclua **Integrações** para exibir TotalPass e Wellhub. Sem ofertas, o cadastro aguarda na etapa Plano. A contratação pública não aceita pagamentos de sandbox. As cobranças reais começam desativadas. Siga o [roteiro de homologação e ativação](memoria-pagamentos.md) para liberar cartão e Pix Automático.
 
-Com Docker disponível, rode `npm run test:docker` na raiz do projeto. O ensaio usa os arquivos de exemplo, uma rede Docker isolada e um banco descartável. Ele verifica o host, o redirecionamento, a sessão, a API e a recusa de webhook sem autenticação. O teste não valida o DNS público, o certificado do servidor nem a entrega por operadoras.
+Com Docker disponível, rode `npm run test:docker` na raiz do projeto. O ensaio usa os arquivos de exemplo, uma rede Docker isolada com aliases de teste e um banco descartável. Ele substitui o frontend mantendo o backend ligado, confere o reconhecimento do novo IP e a recusa de cabeçalhos diretos. Também verifica o host, o redirecionamento, a sessão, a API e a recusa de webhook sem autenticação. A rede Swarm do servidor, a borda HTTPS e a entrega por operadoras precisam de validação no ambiente real.
 
 Consulte [App Service no Easypanel](https://easypanel.io/docs/services/app) para configuração de build, ambiente, domínios e volumes.

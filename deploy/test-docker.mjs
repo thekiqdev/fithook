@@ -13,7 +13,8 @@ for(const service of ['front','back']){
 docker(['network','create','--internal',net]);
 const ids=[];
 function start(service,alias){
-  const id=docker(['run','-d','--network',net,'--network-alias',alias,'--env-file','.env.'+service+'.example',images[service]]);
+  const task=service==='front'?'tasks.agenciadev_fithook-front':'tasks.agenciadev_fithook';
+  const id=docker(['run','-d','--network',net,'--network-alias',alias,'--network-alias',task,'--env-file','.env.'+service+'.example',images[service]]);
   ids.push(id);
   return id;
 }
@@ -98,7 +99,45 @@ try{
     assert.match(hook.headers['content-type'],/application.json/);
     await check('/.env.back.example',404);
     console.log('OK: domínio, www, arquivos, API, login, cookie, parâmetros e recusa de webhook sem autenticação.');
+    const admin=new DatabaseSync('/data/pista.sqlite');
+    admin.prepare('INSERT INTO platform_admins(account) SELECT id FROM accounts WHERE email=?').run(user.email);
+    admin.close();
   `});
+  function checkProxy(frontend){
+    docker(['exec','-i',back,'node','--input-type=module','-'],{stdio:['pipe','inherit','inherit'],input:`
+      import assert from 'node:assert/strict';
+      import {request} from 'node:http';
+      const send=(host,path,body,headers={})=>new Promise((resolve,reject)=>{
+        const req=request({hostname:host,port:host==='127.0.0.1'?4173:8080,path,
+          method:body?'POST':'GET',headers:{Host:'fithook.com.br','Content-Type':'application/json',...headers}},res=>{
+          let raw='';res.on('data',part=>raw+=part);res.on('end',()=>resolve({code:res.statusCode,headers:res.headers,data:JSON.parse(raw)}));
+        });
+        req.on('error',reject);req.end(body&&JSON.stringify(body));
+      });
+      const front='${frontend}';
+      const login=await send(front,'/api/auth/login',{email:'deploy@example.test',password:'somente-teste-123'});
+      assert.equal(login.code,200);
+      const session={Cookie:login.headers['set-cookie'][0].split(';')[0]};
+      const edge={...session,'X-Real-IP':'203.0.113.19'};
+      const path='/api/admin/payments/sandbox';
+      const via=await send(front,path,null,edge);
+      assert.equal(via.code,200);
+      assert.equal(via.data.proxyMode,'dns');
+      assert.equal(via.data.cardReady,true,via.data.proxyIssue||'frontend não reconhecido');
+      assert.equal((await send(front,path,null,session)).data.proxyIssue,'header');
+      const direct=await send('127.0.0.1',path,null,edge);
+      assert.equal(direct.data.cardReady,false);
+      assert.equal(direct.data.proxyIssue,'mismatch');
+    `});
+  }
+  checkProxy('frontend');
+  const replacement=start('front','frontend-new');
+  await sleep(1500);
+  const ip=id=>docker(['inspect','--format','{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}',id]);
+  if(!ip(replacement)||ip(front)===ip(replacement))throw Error('A troca de IP não foi exercitada.');
+  docker(['network','disconnect',net,front]);
+  checkProxy('frontend-new');
+  console.log('OK: o backend reconheceu o novo IP do Nginx sem reiniciar e recusou cabeçalhos diretos.');
 }catch(error){
   for(const id of ids)docker(['logs','--tail','10',id],{stdio:'inherit'});
   throw error;
