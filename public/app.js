@@ -41,7 +41,8 @@ const icon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">$
 const brand = '<div class="brand"><span class="logomark" aria-hidden="true"><i></i><i></i><i></i></span>fithook</div>';
 const pageNames = {home:'Hoje',calendar:'Agenda',users:'Alunos',plans:'Planos',ranking:'Ranking',repasses:'Financeiro',link:'Integrações'};
 const statusNames = {confirmed:'Confirmado',registration:'Aguardando cadastro',presence:'Aguardando presença',paused:'Integração pausada',student_paused:'Aluno pausado',student_deleted:'Cadastro excluído',expired:'Expirado',pending:'Pendente',reversed:'Estornado',sending:'Enviando à operadora',review:'Conferir no portal'};
-const unitPref = Number(localStorage.getItem('pista.unit')) || null;
+const storedUnit = localStorage.getItem('pista.unit');
+const unitPref = Number(storedUnit) || null;
 const token = new URLSearchParams(location.search).get('convite');
 const btn = (action,label,style='',symbol='') => `<button type="button" data-action="${action}" class="btn ${style}">${symbol ? icon(symbol) : ''}${label}</button>`;
 const providerTag = p => `<span class="provider ${p==='Wellhub'?'w':''}"><i></i>${esc(p)}</span>`;
@@ -1272,10 +1273,12 @@ function landing(signedIn=false) {
   if(!signedIn&&location.hash.split('/')[0]==='#cadastro')
     beginSignup().catch(()=>notice('Não foi possível consultar os planos. Tente novamente.'));
 }
-async function refresh(force=false) {
+async function refresh(force=false,landingVisible=false) {
   const ticket=++version;
   let data;
   try {data=await api('state',null,{scope:'platform'});} catch(err) {
+    // A consulta inicial não deve fechar um login ou cadastro já aberto pelo visitante.
+    if(landingVisible)return;
     if(err.status!==401) throw err;
     if(ticket!==version)return;
     state=null;unit=null;localStorage.removeItem('pista.unit');
@@ -1284,6 +1287,7 @@ async function refresh(force=false) {
     return;
   }
   if(ticket!==version)return;
+  if(landingVisible&&!data.account)return;
   if(state?.unit?.id!==data.unit?.id){originFilter='all';historyFilters={};}
   const params=new URLSearchParams(location.search);
   if(!params.has('equipe') && (params.has('inicio') || (!data.account && !params.has('demo') && page==='home' && location.hash!=='#turno'))){
@@ -1422,7 +1426,13 @@ document.addEventListener('click',async e=>{
     }
     if(action==='open-visits'){originFilter=arg;filter='all';page='home';history.replaceState(null,'',location.pathname+location.search);render();return;}
     if(action==='booking-visit'){bookingVisitDialog(agendaRows[Number(arg)]);return;}
-    if(action==='agenda-refresh'){await loadAgenda();return;}
+    if(action==='agenda-refresh'){
+      b.disabled=true;
+      b.setAttribute('aria-busy','true');
+      try{await loadAgenda();}
+      finally{b.disabled=false;b.removeAttribute('aria-busy');}
+      return;
+    }
     if(action==='agenda-connect'){bookingDialog(arg);return;}
     if(action==='acceptteam'){
       const result=await api('auth/join',{code:new URLSearchParams(location.search).get('equipe')});
@@ -1554,8 +1564,13 @@ async function init(){
     app.innerHTML=`<main class="invite-page">${brand}<div class="card"><p class="date">Cadastro de aluno</p><h2>${esc(info.name)}</h2>${info.enrollment?form(studentFields(),'Concluir cadastro'):'<p>O cadastro está pausado nesta unidade.</p>'}</div></main>`;
     if(info.enrollment)app.querySelector('form').onsubmit=submit(async data=>{await api('invite',data);app.querySelector('form').outerHTML='<p>Cadastro concluído. A equipe já pode localizar sua ficha.</p>';});return;
   }
-  try{await refresh(true);}catch(err){if(!unit)throw err;unit=null;await refresh(true);}
-  const invitation=new URLSearchParams(location.search).get('equipe');
+  const params=new URLSearchParams(location.search);
+  const invitation=params.get('equipe');
+  // O login salva a preferência mesmo para contas sem unidade. A API continua validando a sessão.
+  const publicEntry=storedUnit===null&&!params.has('equipe')&&!params.has('demo')&&
+    ['','#inicio','#recursos','#conexoes','#precos','#duvidas'].includes(location.hash);
+  if(publicEntry)landing();
+  try{await refresh(true,publicEntry);}catch(err){if(!unit)throw err;unit=null;await refresh(true);}
   if(state && location.hash==='#turno' && !invitation)await openShift();
   if(invitation){
     if(state?.account) modal('Participar da unidade',btn('acceptteam','Aceitar convite','primary'));

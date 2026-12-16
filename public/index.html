@@ -9,13 +9,32 @@
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180">
   <title>fithook · Check-ins e gestão de aulas</title>
   <meta name="description" content="Organize check-ins da TotalPass e do Wellhub, reservas, alunos e planos de aula. Para professores particulares, escolinhas e pequenas academias.">
+  <link rel="modulepreload" href="/landing.js">
+  <link rel="modulepreload" href="/onboarding.js">
+  <link rel="modulepreload" href="/history.js">
+  <link rel="modulepreload" href="/first-access.js">
+  <link rel="modulepreload" href="/forecast.js">
+  <link rel="modulepreload" href="/closing.js">
+  <link rel="modulepreload" href="/invoices.js">
+  <link rel="modulepreload" href="/account-plan.js">
+  <link rel="modulepreload" href="/whatsapp.js">
   <link rel="stylesheet" href="/landing.css">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/mobile.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <div id="app"><p class="loading">Carregando fithook…</p></div>
+  <div id="app"></div>
+  <div class="app-progress" role="status" aria-label="Aguarde">
+    <svg viewBox="0 0 64 64" width="52" height="52" aria-hidden="true">
+      <rect width="64" height="64" rx="14" fill="#15231d"/>
+      <g fill="#c4f667">
+        <path d="M15 24h10l-8 29H7z"/>
+        <path d="M31 15h10L31 53H21z"/>
+        <path d="M47 11h10L47 47H37z"/>
+      </g>
+    </svg>
+  </div>
   <dialog id="dialog"><div id="form-content"></div></dialog>
   <div id="notice" role="status" aria-live="polite"></div>
 </body>

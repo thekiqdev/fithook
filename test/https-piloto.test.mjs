@@ -39,7 +39,12 @@ test('piloto HTTPS permite login e convites e compartilha o roteiro entre os per
       req.on('error',reject);req.end(body?JSON.stringify(body):undefined);
     });
   }
-  assert.equal((await call('/')).status,200);
+  const home=await call('/');
+  assert.equal(home.status,200);
+  assert.doesNotMatch(home.data,/Carregando fithook/i);
+  for(const [,path] of home.data.matchAll(/<link rel="modulepreload" href="([^"]+)"/g)){
+    assert.equal((await call(path)).status,200,path);
+  }
   assert.equal((await call('/landing.js')).status,200);
   assert.equal((await call('/mobile.css')).status,200);
   for(const icon of ['/favicon.svg','/favicon.ico','/apple-touch-icon.png']){
